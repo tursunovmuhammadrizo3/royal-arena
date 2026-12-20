@@ -19,7 +19,7 @@ import { extractErrorMessage } from '../../core/format';
             </svg>
           </div>
           <p class="mt-4 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#60A5FA]">
-            Royal Arena
+            Duel Club
           </p>
           <h1 class="mt-1 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             Admin kirish

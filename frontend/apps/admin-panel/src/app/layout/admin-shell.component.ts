@@ -31,7 +31,7 @@ import { AdminAuthService, formatRoleLabel } from '../core/admin-auth.service';
               </svg>
             </div>
             <div class="min-w-0">
-              <p class="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">Royal Arena</p>
+              <p class="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">Duel Club</p>
               <p class="truncate text-[11px] font-medium text-[var(--text-muted)]">Admin panel</p>
             </div>
           </a>
@@ -166,7 +166,7 @@ import { AdminAuthService, formatRoleLabel } from '../core/admin-auth.service';
             </svg>
             <span>Menyu</span>
           </button>
-          <span class="text-sm font-bold text-[var(--text-primary)]">Royal Arena</span>
+          <span class="text-sm font-bold text-[var(--text-primary)]">Duel Club</span>
           <span class="w-16"></span>
         </header>
 

@@ -1,7 +1,7 @@
 import type { TranslationDict } from './i18n.types';
 
 export const RU_DICT: TranslationDict = {
-  'brand.name': 'Royal Arena',
+  'brand.name': 'Duel Club',
   'brand.tagline': 'Игры мастерства на TON',
   'brand.loading': 'Загрузка арены...',
 
@@ -110,7 +110,7 @@ export const RU_DICT: TranslationDict = {
   'lobby.carousel.b4_title': 'Еженедельный 1% кэшбэк',
   'lobby.carousel.b4_sub': 'Автоматический возврат каждый понедельник 00:00 UTC',
   'lobby.carousel.b4_cta': 'Подробнее',
-  'lobby.promo_tag': 'ROYAL ARENA',
+  'lobby.promo_tag': 'DUEL CLUB',
   'lobby.promo_title': 'Быстрая дуэль 1v1',
   'lobby.promo_subtitle': 'Мгновенный поиск соперника и выигрыш в TON',
   'lobby.promo_badge': 'LIVE',
@@ -388,7 +388,7 @@ export const RU_DICT: TranslationDict = {
   'profile.rng_copied': 'RNG seed hash скопирован.',
   'profile.load_err': 'Не удалось загрузить профиль.',
   'profile.history_err': 'Не удалось загрузить историю.',
-  'profile.share_text': 'Royal Arena — играйте в покер, буру, шашки и шахматы на TON!',
+  'profile.share_text': 'Duel Club — играйте в покер, буру, шашки и шахматы на TON!',
   'profile.settings_title': 'Настройки и информация',
   'profile.faq_btn': 'Частые вопросы (FAQ)',
   'profile.terms_btn': 'Условия использования',
@@ -420,7 +420,7 @@ export const RU_DICT: TranslationDict = {
   'faq.a9': 'Перед стартом сервер фиксирует SHA-256 хэш seed. После финала исходный seed раскрывается для независимой проверки.',
 
   'terms_gate.badge': 'ДОБРО ПОЖАЛОВАТЬ',
-  'terms_gate.title': 'Перед входом в Royal Arena',
+  'terms_gate.title': 'Перед входом в Duel Club',
   'terms_gate.subtitle': 'Для безопасной и честной игры ознакомьтесь с Условиями использования и Политикой конфиденциальности.',
   'terms_gate.read_terms': 'Условия использования',
   'terms_gate.read_terms_sub': '18+, TON, 1x wager и честная игра',
@@ -436,7 +436,7 @@ export const RU_DICT: TranslationDict = {
   'legal.terms_title': 'Условия использования',
   'legal.terms_body': 'Платформа предназначена только для совершеннолетних (18+) пользователей. Все игры контролируются сервером, мошенничество и мульти-аккаунты блокируются.',
   'legal.terms.s1.t': '1. 18+ и игры мастерства',
-  'legal.terms.s1.b': 'Royal Arena — платформа PvP игр мастерства для пользователей старше 18 лет. Соблюдение законов вашей юрисдикции остаётся на вашей ответственности.',
+  'legal.terms.s1.b': 'Duel Club — платформа PvP игр мастерства для пользователей старше 18 лет. Соблюдение законов вашей юрисдикции остаётся на вашей ответственности.',
   'legal.terms.s2.t': '2. Окончательность транзакций TON',
   'legal.terms.s2.b': 'Все переводы в сети TON окончательны и необратимы. Всегда проверяйте обязательный Memo при депозите и адрес при выводе.',
   'legal.terms.s3.t': '3. Политика 1x wager',

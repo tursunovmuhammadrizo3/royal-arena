@@ -1,7 +1,7 @@
 import type { TranslationDict } from './i18n.types';
 
 export const UZ_DICT: TranslationDict = {
-  'brand.name': 'Royal Arena',
+  'brand.name': 'Duel Club',
   'brand.tagline': 'TON bilan mahorat o‘yinlari',
   'brand.loading': 'Arena tayyorlanmoqda...',
 
@@ -110,7 +110,7 @@ export const UZ_DICT: TranslationDict = {
   'lobby.carousel.b4_title': 'Haftalik 1% Cashback',
   'lobby.carousel.b4_sub': 'Har dushanba 00:00 UTC da avtomatik qaytish',
   'lobby.carousel.b4_cta': 'Batafsil',
-  'lobby.promo_tag': 'ROYAL ARENA',
+  'lobby.promo_tag': 'DUEL CLUB',
   'lobby.promo_title': 'Tezkor Duel 1v1',
   'lobby.promo_subtitle': 'Bir zumda raqib toping va real TON yuting',
   'lobby.promo_badge': 'JONLI',
@@ -388,7 +388,7 @@ export const UZ_DICT: TranslationDict = {
   'profile.rng_copied': 'RNG seed hash nusxalandi.',
   'profile.load_err': 'Profil ma’lumotlarini yuklab bo‘lmadi.',
   'profile.history_err': 'Tarixni yuklab bo‘lmadi.',
-  'profile.share_text': 'Royal Arena — TON bilan shashka, shaxmat, bura va poker o‘ynang!',
+  'profile.share_text': 'Duel Club — TON bilan shashka, shaxmat, bura va poker o‘ynang!',
   'profile.settings_title': 'Sozlamalar va ma’lumot',
   'profile.faq_btn': 'Ko‘p beriladigan savollar (FAQ)',
   'profile.terms_btn': 'Foydalanish shartlari',
@@ -420,7 +420,7 @@ export const UZ_DICT: TranslationDict = {
   'faq.a9': 'Har bir o‘yin boshida server SHA-256 seed hash yaratadi. O‘yin tugagach asl seed ochiladi va uni mustaqil ravishda xeshlab halollikni tekshirishingiz mumkin.',
 
   'terms_gate.badge': 'XUSH KELIBSIZ',
-  'terms_gate.title': 'Royal Arena’ga kirishdan oldin',
+  'terms_gate.title': 'Duel Club’ga kirishdan oldin',
   'terms_gate.subtitle': 'Xavfsiz va adolatli o‘yin muhiti uchun Foydalanish shartlari va Maxfiylik siyosati bilan tanishing.',
   'terms_gate.read_terms': 'Foydalanish shartlari',
   'terms_gate.read_terms_sub': '18+, TON, 1x wager va adolatli o‘yin qoidalari',
@@ -436,7 +436,7 @@ export const UZ_DICT: TranslationDict = {
   'legal.terms_title': 'Foydalanish shartlari',
   'legal.terms_body': 'Platforma faqat voyaga yetgan (18+) foydalanuvchilar uchun mo‘ljallangan. Barcha o‘yinlar server tomonidan boshqariladi, firibgarlik va multi-akkauntlar bloklanadi.',
   'legal.terms.s1.t': '1. 18+ va mahorat o‘yinlari',
-  'legal.terms.s1.b': 'Royal Arena faqat 18 yoshga to‘lgan foydalanuvchilar uchun mo‘ljallangan mahoratga asoslangan PvP o‘yin platformasidir. O‘z hududingizdagi qonunlarga rioya qilish sizning mas’uliyatingizdir.',
+  'legal.terms.s1.b': 'Duel Club faqat 18 yoshga to‘lgan foydalanuvchilar uchun mo‘ljallangan mahoratga asoslangan PvP o‘yin platformasidir. O‘z hududingizdagi qonunlarga rioya qilish sizning mas’uliyatingizdir.',
   'legal.terms.s2.t': '2. TON blokcheyn yakuniyligi',
   'legal.terms.s2.b': 'TON tarmog‘idagi barcha o‘tkazmalar yakuniy va qaytarib bo‘lmaydigan hisoblanadi. Depozit paytida majburiy Memo kodini va yechishda to‘g‘ri manzilni kiritganingizni tekshiring.',
   'legal.terms.s3.t': '3. 1x wager (aylanma) siyosati',
@@ -452,7 +452,7 @@ export const UZ_DICT: TranslationDict = {
   'legal.privacy.s2.t': '2. Ma’lumotlardan foydalanish maqsadi',
   'legal.privacy.s2.b': 'Ma’lumotlar faqat autentifikatsiya, stol/turnir matchmaking, hamyon hisob-kitobi, anti-fraud tekshiruvi, referral va cashback hisoblash uchun ishlatiladi.',
   'legal.privacy.s3.t': '3. Shaxsiy kalitlar xavfsizligi',
-  'legal.privacy.s3.b': 'Royal Arena hech qachon sizning TON seed iborangizni yoki shaxsiy kalitingizni so‘ramaydi. Barcha ulanishlar faqat TON Connect protokoli orqali amalga oshiriladi.',
+  'legal.privacy.s3.b': 'Duel Club hech qachon sizning TON seed iborangizni yoki shaxsiy kalitingizni so‘ramaydi. Barcha ulanishlar faqat TON Connect protokoli orqali amalga oshiriladi.',
   'legal.privacy.s4.t': '4. Ma’lumotlarni himoyalash',
   'legal.privacy.s4.b': 'Barcha aloqalar shifrlangan kanallar orqali uzatiladi, maxfiy karta va deck tartibi hech qachon raqib yoki tomoshabinga yuborilmaydi.',
 

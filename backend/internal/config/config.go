@@ -31,6 +31,8 @@ type Config struct {
 	MigrationsDir        string
 	CORSAllowedOrigins   []string
 	TrustedProxyCIDRs    []string
+	FrontendTMAURL       string
+	PublicURL            string
 	TelegramBotToken     string
 	TelegramBotUsername  string
 	JWTSecret            string
@@ -134,6 +136,18 @@ func loadFromEnv() (Config, error) {
 		return Config{}, err
 	}
 
+	corsOrigins := parseOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"), env)
+	frontendTMAURL := strings.TrimRight(strings.TrimSpace(os.Getenv("FRONTEND_TMA_URL")), "/")
+	if frontendTMAURL == "" {
+		for _, origin := range corsOrigins {
+			if origin != "*" {
+				frontendTMAURL = origin
+				break
+			}
+		}
+	}
+	publicURL := strings.TrimRight(readFirstEnv("PUBLIC_URL", "RENDER_EXTERNAL_URL"), "/")
+
 	cfg := Config{
 		Env:                  env,
 		DevSimulation:        devSimulation,
@@ -142,8 +156,10 @@ func loadFromEnv() (Config, error) {
 		LogLevel:             logLevel,
 		DatabaseURL:          strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		MigrationsDir:        readEnvOrDefault("MIGRATIONS_DIR", "migrations"),
-		CORSAllowedOrigins:   parseOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"), env),
+		CORSAllowedOrigins:   corsOrigins,
 		TrustedProxyCIDRs:    trustedProxyCIDRs,
+		FrontendTMAURL:       frontendTMAURL,
+		PublicURL:            publicURL,
 		TelegramBotToken:     strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
 		TelegramBotUsername:  strings.TrimSpace(os.Getenv("TELEGRAM_BOT_USERNAME")),
 		JWTSecret:            strings.TrimSpace(os.Getenv("JWT_SECRET")),

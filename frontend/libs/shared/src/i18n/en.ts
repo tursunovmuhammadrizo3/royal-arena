@@ -1,7 +1,7 @@
 import type { TranslationDict } from './i18n.types';
 
 export const EN_DICT: TranslationDict = {
-  'brand.name': 'Royal Arena',
+  'brand.name': 'Duel Club',
   'brand.tagline': 'Skill PvP Gaming on TON',
   'brand.loading': 'Preparing Arena...',
 
@@ -110,7 +110,7 @@ export const EN_DICT: TranslationDict = {
   'lobby.carousel.b4_title': 'Weekly 1% Cashback',
   'lobby.carousel.b4_sub': 'Automatic net-loss return Mondays 00:00 UTC',
   'lobby.carousel.b4_cta': 'Details',
-  'lobby.promo_tag': 'ROYAL ARENA',
+  'lobby.promo_tag': 'DUEL CLUB',
   'lobby.promo_title': 'Quick Duel 1v1',
   'lobby.promo_subtitle': 'Instant matchmaking with real TON payouts',
   'lobby.promo_badge': 'LIVE',
@@ -388,7 +388,7 @@ export const EN_DICT: TranslationDict = {
   'profile.rng_copied': 'RNG seed hash copied.',
   'profile.load_err': 'Could not load profile.',
   'profile.history_err': 'Could not load history.',
-  'profile.share_text': 'Royal Arena — play Poker, Bura, Checkers and Chess for TON!',
+  'profile.share_text': 'Duel Club — play Poker, Bura, Checkers and Chess for TON!',
   'profile.settings_title': 'Preferences & Info',
   'profile.faq_btn': 'FAQ',
   'profile.terms_btn': 'Terms of Service',
@@ -420,7 +420,7 @@ export const EN_DICT: TranslationDict = {
   'faq.a9': 'Each game commits a SHA-256 seed hash upfront and reveals the raw seed afterwards so you can independently verify fairness.',
 
   'terms_gate.badge': 'WELCOME',
-  'terms_gate.title': 'Before entering Royal Arena',
+  'terms_gate.title': 'Before entering Duel Club',
   'terms_gate.subtitle': 'Please review our Terms of Use and Privacy Policy for a safe and fair skill-gaming arena.',
   'terms_gate.read_terms': 'Terms of Use',
   'terms_gate.read_terms_sub': '18+, TON finality, 1x wager & fair play',
@@ -436,7 +436,7 @@ export const EN_DICT: TranslationDict = {
   'legal.terms_title': 'Terms of Use',
   'legal.terms_body': 'This platform is intended solely for adult (18+) players. All games are server-authoritative; fraud and multi-accounting result in account suspension.',
   'legal.terms.s1.t': '1. 18+ & Skill Gaming',
-  'legal.terms.s1.b': 'Royal Arena is a skill-based PvP platform strictly for users aged 18+. You are responsible for complying with local regulations.',
+  'legal.terms.s1.b': 'Duel Club is a skill-based PvP platform strictly for users aged 18+. You are responsible for complying with local regulations.',
   'legal.terms.s2.t': '2. TON Blockchain Finality',
   'legal.terms.s2.b': 'All TON blockchain transfers are final and irreversible. Always double-check the required Memo on deposits and destination address on withdrawals.',
   'legal.terms.s3.t': '3. 1x Wager Policy',
@@ -452,7 +452,7 @@ export const EN_DICT: TranslationDict = {
   'legal.privacy.s2.t': '2. How We Use Data',
   'legal.privacy.s2.b': 'Data is used solely for authentication, matchmaking, wallet accounting, anti-fraud checks, referral rewards, and cashback.',
   'legal.privacy.s3.t': '3. Private Key Safety',
-  'legal.privacy.s3.b': 'Royal Arena never asks for your TON seed phrase or private key. Wallet pairing operates strictly through TON Connect.',
+  'legal.privacy.s3.b': 'Duel Club never asks for your TON seed phrase or private key. Wallet pairing operates strictly through TON Connect.',
   'legal.privacy.s4.t': '4. Data Protection',
   'legal.privacy.s4.b': 'Traffic is encrypted and hidden opponent cards or deck orders are never transmitted to other players or spectators.',
 

@@ -29,6 +29,7 @@ import (
 	"pvp-platform/backend/internal/middleware"
 	"pvp-platform/backend/internal/retention"
 	"pvp-platform/backend/internal/server"
+	"pvp-platform/backend/internal/tgbot"
 	"pvp-platform/backend/internal/ton"
 	"pvp-platform/backend/internal/tournament"
 	"pvp-platform/backend/internal/wallet"
@@ -82,6 +83,23 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler(cfg, pool, logger))
 	ipResolver := middleware.NewClientIPResolver(cfg.TrustedProxyCIDRs)
+
+	tgBotHandler := tgbot.NewHandler(tgbot.Config{
+		BotToken:    cfg.TelegramBotToken,
+		BotUsername: cfg.TelegramBotUsername,
+		TMAURL:      cfg.FrontendTMAURL,
+		PublicURL:   cfg.PublicURL,
+	}, logger)
+	tgBotHandler.RegisterRoutes(mux)
+	if cfg.Env == config.EnvProd && cfg.TelegramBotToken != "" && cfg.PublicURL != "" && cfg.FrontendTMAURL != "" {
+		go func() {
+			regCtx, cancelReg := context.WithTimeout(ctx, 15*time.Second)
+			defer cancelReg()
+			if regErr := tgBotHandler.RegisterWebhook(regCtx); regErr != nil {
+				logger.Error("telegram_webhook_register_failed", "error", regErr)
+			}
+		}()
+	}
 
 	var pollerWG sync.WaitGroup
 	if pool != nil {
