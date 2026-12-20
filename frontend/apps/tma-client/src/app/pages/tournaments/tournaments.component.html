@@ -1,0 +1,369 @@
+<section class="flex flex-col gap-3">
+  <div class="page-head">
+    <h1 class="m-0 text-xl font-extrabold tracking-tight">{{ 'tournaments.title' | t }}</h1>
+    <p class="m-0 mt-0.5 text-xs muted-copy">{{ 'tournaments.subtitle' | t }}</p>
+  </div>
+
+  <div class="segmented-bar" role="tablist">
+    @for (tab of statusTabs; track tab.id) {
+      <button
+        type="button"
+        class="segmented-item"
+        [class.segmented-active]="statusFilter() === tab.id"
+        [attr.aria-selected]="statusFilter() === tab.id"
+        (click)="setStatusFilter(tab.id)"
+      >
+        <span>{{ tab.labelKey | t }}</span>
+        <span class="tab-count num">{{ statusCounts()[tab.id] }}</span>
+      </button>
+    }
+  </div>
+
+  <div class="filter-strip" role="tablist">
+    @for (gf of gameFilters; track gf.id) {
+      <button
+        type="button"
+        class="game-pill"
+        [class.game-pill-active]="gameFilter() === gf.id"
+        [attr.aria-selected]="gameFilter() === gf.id"
+        (click)="setGameFilter(gf.id)"
+      >
+        @if (gf.id !== 'all') {
+          <app-game-icon [game]="gf.id" [size]="14" />
+        }
+        <span>{{ gf.labelKey | t }}</span>
+      </button>
+    }
+  </div>
+
+  @if (error()) {
+    <div class="alert-danger">
+      <span>{{ error() }}</span>
+      <button type="button" class="inline-retry" (click)="loadTournaments()">{{ 'common.retry' | t }}</button>
+    </div>
+  }
+
+  @if (loading() && tournaments().length === 0) {
+    <app-skeleton variant="tournament-card" [count]="3" />
+  } @else if (filteredTournaments().length === 0) {
+    <div class="card px-4 py-8 flex flex-col items-center gap-2.5 text-center">
+      <div class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4Z" />
+          <path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" />
+        </svg>
+      </div>
+      <p class="m-0 text-sm font-bold">{{ 'tournaments.empty_title' | t }}</p>
+      <p class="m-0 text-xs muted-copy">{{ 'tournaments.empty_sub' | t }}</p>
+    </div>
+  } @else {
+    <div class="flex flex-col gap-3">
+      @for (item of filteredTournaments(); track item.id) {
+        <article class="card tournament-card">
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="flex flex-col gap-1.5 min-w-0">
+              <div class="flex items-center flex-wrap gap-1.5">
+                <span class="game-badge" [class]="'game-badge-' + item.game_code">
+                  <app-game-icon [game]="item.game_code" [size]="12" />
+                  <span>{{ gameLabel(item.game_code) }}</span>
+                </span>
+                <span class="pill" [class]="statusPillClass(item.status)">
+                  {{ statusLabel(item.status) }}
+                </span>
+              </div>
+              <h2 class="m-0 text-base font-extrabold leading-snug break-words">{{ item.title }}</h2>
+            </div>
+
+            <div class="countdown-chip num" [class.countdown-live]="item.status === 'active'">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span>{{ countdownLabel(item) }}</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div class="metric-box">
+              <span class="metric-label">{{ 'tournaments.entry' | t }}</span>
+              <span class="metric-value num">{{ item.entry_fee | ton }} TON</span>
+            </div>
+            <div class="metric-box metric-box-prize">
+              <span class="metric-label">{{ 'tournaments.prize_pool' | t }}</span>
+              <span class="metric-value gold-copy num">{{ item.prize_pool | ton }} TON</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">{{ 'tournaments.starts' | t }}</span>
+              <span class="metric-value num">{{ item.starts_at | date: 'dd.MM HH:mm' }}</span>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="muted-copy font-semibold">{{ 'tournaments.players' | t }}</span>
+              <span class="font-bold num">
+                {{ item.player_count }} / {{ item.max_players }}
+                <span class="dim-copy font-semibold">({{ seatPercent(item) }}%)</span>
+              </span>
+            </div>
+            <div class="progress-track" role="progressbar" [attr.aria-valuenow]="seatPercent(item)" aria-valuemin="0" aria-valuemax="100">
+              <div
+                class="progress-fill"
+                [class.progress-emerald]="item.status === 'active' || item.player_count >= item.max_players"
+                [class.progress-ton]="item.status === 'scheduled' && item.player_count < item.max_players"
+                [class.progress-muted]="item.status === 'finished'"
+                [style.width.%]="seatPercent(item)"
+              ></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            @if (item.status === 'scheduled' && !hasJoined(item)) {
+              <button
+                type="button"
+                class="btn btn-primary w-full"
+                [disabled]="joiningId() === item.id || item.player_count >= item.max_players || isExpired(item)"
+                (click)="joinTournament(item)"
+              >
+                {{ joinButtonLabel(item) }}
+              </button>
+            } @else if (hasJoined(item)) {
+              <div class="joined-badge">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m5 12 4 4L19 6" />
+                </svg>
+                <span>{{ 'tournaments.joined' | t }}</span>
+              </div>
+            } @else if (item.status === 'active') {
+              <div class="live-badge">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span>{{ 'tournaments.in_progress' | t }}</span>
+              </div>
+            } @else {
+              <div class="finished-badge">{{ 'tournaments.completed' | t }}</div>
+            }
+
+            <button type="button" class="btn btn-secondary w-full" (click)="openDetail(item)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 6h5v12H4M9 12h6M15 8h5v8h-5" />
+              </svg>
+              <span>{{ 'tournaments.bracket' | t }}</span>
+            </button>
+          </div>
+
+          @if (canShowDevFill(item)) {
+            <button
+              type="button"
+              class="dev-btn w-full"
+              [disabled]="fillingId() === item.id"
+              (click)="fillWithBots(item)"
+            >
+              {{ fillingId() === item.id ? ('tournaments.dev_filling' | t) : ('tournaments.dev_fill' | t) }}
+            </button>
+          }
+        </article>
+      }
+    </div>
+  }
+</section>
+
+<app-bottom-sheet
+  [open]="selectedTournament() !== null"
+  [title]="selectedTournament()?.title || ('tournaments.bracket' | t)"
+  [subtitle]="selectedSubtitle()"
+  maxHeight="92dvh"
+  (closed)="closeDetail()"
+>
+  @if (selectedTournament(); as item) {
+    <div class="flex flex-col gap-3.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5">
+          <span class="game-badge" [class]="'game-badge-' + item.game_code">
+            <app-game-icon [game]="item.game_code" [size]="12" />
+            <span>{{ gameLabel(item.game_code) }}</span>
+          </span>
+          <span class="pill" [class]="statusPillClass(item.status)">
+            {{ statusLabel(item.status) }}
+          </span>
+        </div>
+        <span class="countdown-chip num" [class.countdown-live]="item.status === 'active'">
+          {{ countdownLabel(item) }}
+        </span>
+      </div>
+
+      @if (item.bracket_data.champion_id) {
+        <div class="champion-card">
+          <div class="champion-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4Z" />
+              <path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" />
+            </svg>
+          </div>
+          <div class="flex flex-col gap-0.5 min-w-0">
+            <span class="text-[11px] font-bold gold-copy">{{ 'tournaments.champion' | t }}</span>
+            <span class="text-sm font-extrabold num">{{ playerLabel(item.bracket_data.champion_id) }}</span>
+            @if (item.bracket_data.runner_up_id) {
+              <span class="text-[11px] muted-copy num">
+                {{ 'tournaments.runner_up' | t: { name: playerLabel(item.bracket_data.runner_up_id) } }}
+              </span>
+            }
+          </div>
+        </div>
+      }
+
+      @if (selectedPrizes(); as prizes) {
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <h3 class="m-0 text-xs font-bold uppercase tracking-wide muted-copy">{{ 'tournaments.prize_split' | t }}</h3>
+            <span class="text-[11px] dim-copy num">{{ 'tournaments.total' | t: { amount: prizes.netPool } }}</span>
+          </div>
+
+          @if (prizeDistributionCount(item) > 2) {
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="prize-card prize-gold">
+                <div class="flex items-center justify-between">
+                  <span class="prize-rank prize-rank-gold">{{ 'tournaments.place_1' | t }}</span>
+                  <span class="pill pill-gold num">70%</span>
+                </div>
+                <span class="prize-amount num">{{ prizes.firstPrize }} TON</span>
+              </div>
+
+              <div class="prize-card prize-silver">
+                <div class="flex items-center justify-between">
+                  <span class="prize-rank prize-rank-silver">{{ 'tournaments.place_2' | t }}</span>
+                  <span class="pill num">30%</span>
+                </div>
+                <span class="prize-amount num">{{ prizes.secondPrize }} TON</span>
+              </div>
+            </div>
+          } @else {
+            <div class="prize-card prize-gold">
+              <div class="flex items-center justify-between">
+                <span class="prize-rank prize-rank-gold">{{ 'tournaments.place_1_winner' | t }}</span>
+                <span class="pill pill-gold num">100%</span>
+              </div>
+              <span class="prize-amount num">{{ prizes.firstPrize }} TON</span>
+            </div>
+          }
+        </div>
+      }
+
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="m-0 text-xs font-bold uppercase tracking-wide muted-copy">{{ 'tournaments.knockout' | t }}</h3>
+          @if (item.bracket_data.rounds && item.bracket_data.rounds.length > 0) {
+            <span class="text-[11px] dim-copy">{{ 'tournaments.scroll_hint' | t }}</span>
+          }
+        </div>
+
+        @if (detailLoading() && (!item.bracket_data.rounds || item.bracket_data.rounds.length === 0)) {
+          <app-skeleton variant="line" [count]="3" />
+        } @else if (!item.bracket_data.rounds || item.bracket_data.rounds.length === 0) {
+          <div class="empty-bracket">
+            <p class="m-0 text-xs muted-copy">
+              {{ 'tournaments.bracket_empty' | t: { count: item.player_count, max: item.max_players } }}
+            </p>
+            @if (item.bracket_data.players && item.bracket_data.players.length > 0) {
+              <div class="flex flex-wrap gap-1.5 mt-2">
+                @for (pid of item.bracket_data.players; track pid) {
+                  <span class="pill num" [class.pill-emerald]="pid === myUserId()">
+                    {{ playerLabel(pid) }}
+                  </span>
+                }
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="bracket-scroll">
+            <div class="bracket-tree">
+              @for (round of item.bracket_data.rounds; track $index; let ri = $index; let total = $count) {
+                <div class="bracket-round">
+                  <div class="bracket-round-head">
+                    {{ roundTitle(ri, total) }}
+                  </div>
+                  <div class="bracket-round-body">
+                    @for (pair of groupIntoPairs(round); track $index) {
+                      <div
+                        class="bracket-pair"
+                        [class.has-next]="ri < total - 1"
+                        [class.single-slot]="pair.length === 1"
+                      >
+                        @for (slot of pair; track slot.slot) {
+                          <div
+                            class="bracket-match"
+                            [class.has-prev]="ri > 0"
+                            [class.match-bye]="slot.is_bye"
+                            [class.match-active]="slot.status === 'active'"
+                          >
+                            <div class="bracket-slot-row" [class.slot-winner]="slot.winner_id && slot.winner_id === slot.player1" [class.slot-me]="slot.player1 && slot.player1 === myUserId()">
+                              <span class="slot-name num">{{ slotPlayerLabel(slot.player1, false) }}</span>
+                              @if (slot.winner_id && slot.winner_id === slot.player1) {
+                                <svg class="winner-check" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="m5 12 4 4L19 6" />
+                                </svg>
+                              }
+                            </div>
+
+                            <div class="bracket-divider"></div>
+
+                            <div class="bracket-slot-row" [class.slot-winner]="slot.winner_id && slot.winner_id === slot.player2" [class.slot-me]="slot.player2 && slot.player2 === myUserId()">
+                              <span class="slot-name num" [class.bye-text]="slot.is_bye">
+                                {{ slotPlayerLabel(slot.player2, !!slot.is_bye) }}
+                              </span>
+                              @if (slot.is_bye) {
+                                <span class="bye-chip">BYE</span>
+                              } @else if (slot.winner_id && slot.winner_id === slot.player2) {
+                                <svg class="winner-check" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="m5 12 4 4L19 6" />
+                                </svg>
+                              }
+                            </div>
+
+                            @if (isMyActiveSlot(slot)) {
+                              <a [routerLink]="['/match', slot.match_id]" class="slot-play-link" (click)="closeDetail()">
+                                {{ 'tournaments.play_match' | t }}
+                              </a>
+                            } @else if (slot.status === 'active') {
+                              <span class="slot-live-tag">{{ 'common.active' | t }}</span>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  }
+
+  @if (selectedTournament(); as footerItem) {
+    @if ((footerItem.status === 'scheduled' && !hasJoined(footerItem)) || canShowDevFill(footerItem)) {
+      <div sheet-footer class="flex flex-col gap-2">
+        @if (footerItem.status === 'scheduled' && !hasJoined(footerItem)) {
+          <button
+            type="button"
+            class="btn btn-primary w-full"
+            [disabled]="joiningId() === footerItem.id || footerItem.player_count >= footerItem.max_players || isExpired(footerItem)"
+            (click)="joinTournament(footerItem)"
+          >
+            {{ joinButtonLabel(footerItem) }} · {{ footerItem.entry_fee | ton }} TON
+          </button>
+        }
+        @if (canShowDevFill(footerItem)) {
+          <button
+            type="button"
+            class="dev-btn w-full"
+            [disabled]="fillingId() === footerItem.id"
+            (click)="fillWithBots(footerItem)"
+          >
+            {{ fillingId() === footerItem.id ? ('tournaments.dev_filling' | t) : ('tournaments.dev_fill' | t) }}
+          </button>
+        }
+      </div>
+    }
+  }
+</app-bottom-sheet>

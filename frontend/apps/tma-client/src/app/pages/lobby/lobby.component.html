@@ -1,0 +1,234 @@
+<section class="lobby-page">
+  @if (primaryActiveMatch(); as match) {
+    <div class="rejoin-banner">
+      <div class="rejoin-info">
+        <span class="rejoin-badge">{{ gameLabel(match.game_code) }}</span>
+        <div class="rejoin-meta">
+          <span class="rejoin-title">
+            @if (match.status === 'active') {
+              {{ 'lobby.active_with' | t: { opponent: opponentText(match) } }}
+            } @else {
+              {{ 'lobby.waiting_opponent' | t }}
+            }
+          </span>
+          <span class="rejoin-sub num">{{ 'common.stake' | t }}: {{ match.stake_amount | ton }} TON</span>
+        </div>
+      </div>
+      <a
+        [routerLink]="match.status === 'active' ? ['/match', match.id] : ['/games', gameSlug(match.game_code)]"
+        class="btn btn-primary btn-sm"
+        (click)="onLightTap()"
+      >
+        {{ 'common.return' | t }}
+      </a>
+    </div>
+  } @else if (session.activePokerTable(); as pokerSeat) {
+    <div class="rejoin-banner">
+      <div class="rejoin-info">
+        <span class="rejoin-badge">{{ 'game.poker' | t }}</span>
+        <div class="rejoin-meta">
+          <span class="rejoin-title">{{ pokerSeat.name }}</span>
+          <span class="rejoin-sub">{{ 'lobby.seated_at_table' | t }}</span>
+        </div>
+      </div>
+      <a [routerLink]="['/poker', pokerSeat.id]" class="btn btn-primary btn-sm" (click)="onLightTap()">
+        {{ 'common.return' | t }}
+      </a>
+    </div>
+  }
+
+  <div class="carousel-section">
+    <div
+      #carouselTrack
+      class="carousel-track"
+      (scroll)="onCarouselScroll()"
+      (touchstart)="pauseCarousel()"
+      (touchend)="resumeCarousel()"
+      (mouseenter)="pauseCarousel()"
+      (mouseleave)="resumeCarousel()"
+    >
+      @for (banner of promoBanners; track banner.id) {
+        <a
+          [routerLink]="banner.link"
+          class="promo-slide"
+          [class]="'promo-slide promo-' + banner.id"
+          (click)="onLightTap()"
+        >
+          <div class="promo-art" aria-hidden="true">
+            @switch (banner.id) {
+              @case ('tournaments') {
+                <svg viewBox="0 0 120 120" width="112" height="112" fill="none">
+                  <defs>
+                    <linearGradient id="bnTrophy" x1="20" y1="16" x2="100" y2="106" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#FFFBEB" />
+                      <stop offset="48%" stop-color="#F5B700" />
+                      <stop offset="100%" stop-color="#92400E" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="60" cy="56" r="46" fill="#F5B700" opacity="0.2" />
+                  <path d="M36 28h48v24c0 14-10.5 25-24 25S36 66 36 52V28Z" fill="url(#bnTrophy)" stroke="#FFFBEB" stroke-width="2" />
+                  <path d="M36 34H22v8c0 9 6 16 14 17M84 34h14v8c0 9-6 16-14 17" stroke="url(#bnTrophy)" stroke-width="6" stroke-linecap="round" fill="none" />
+                  <rect x="52" y="76" width="16" height="16" fill="url(#bnTrophy)" />
+                  <rect x="38" y="90" width="44" height="11" rx="5" fill="url(#bnTrophy)" stroke="#FFFBEB" stroke-width="1.5" />
+                  <circle cx="88" cy="24" r="3" fill="#FEF08A" />
+                  <circle cx="28" cy="70" r="2.2" fill="#FDE047" />
+                </svg>
+              }
+              @case ('referral') {
+                <svg viewBox="0 0 120 120" width="112" height="112" fill="none">
+                  <defs>
+                    <linearGradient id="bnGift" x1="18" y1="20" x2="102" y2="106" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#C4B5FD" />
+                      <stop offset="52%" stop-color="#7C3AED" />
+                      <stop offset="100%" stop-color="#4C1D95" />
+                    </linearGradient>
+                    <linearGradient id="bnRibbon" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#FEF08A" />
+                      <stop offset="100%" stop-color="#D97706" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="62" cy="58" r="46" fill="#A78BFA" opacity="0.24" />
+                  <rect x="26" y="48" width="68" height="48" rx="10" fill="url(#bnGift)" stroke="#DDD6FE" stroke-width="1.6" />
+                  <rect x="20" y="34" width="80" height="18" rx="6" fill="url(#bnGift)" stroke="#EDE9FE" stroke-width="1.6" />
+                  <rect x="53" y="34" width="14" height="62" fill="url(#bnRibbon)" />
+                  <path d="M60 34c-8-14-24-12-22-2 1 5 12 6 22 2ZM60 34c8-14 24-12 22-2-1 5-12 6-22 2Z" fill="url(#bnRibbon)" stroke="#78350F" stroke-width="1" />
+                  <circle cx="94" cy="78" r="14" fill="url(#bnRibbon)" stroke="#FFFBEB" stroke-width="2" />
+                  <text x="94" y="83" text-anchor="middle" fill="#451A03" font-size="11" font-weight="900" font-family="Inter, sans-serif">2%</text>
+                </svg>
+              }
+              @case ('poker') {
+                <svg viewBox="0 0 120 120" width="112" height="112" fill="none">
+                  <defs>
+                    <linearGradient id="bnGold" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="#FEF08A" />
+                      <stop offset="100%" stop-color="#B45309" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="60" cy="58" r="46" fill="#00E701" opacity="0.18" />
+                  <g transform="translate(22 24) rotate(-14)">
+                    <rect width="46" height="64" rx="7" fill="#FFFDF8" stroke="#E2E8F0" stroke-width="1.5" />
+                    <text x="8" y="18" fill="#DC2626" font-size="13" font-weight="900" font-family="Inter, sans-serif">A</text>
+                    <path d="M23 48l-10-12c-3.8-4.4-.8-11 4.8-11 2.3 0 4 1.3 5.2 3 1.2-1.7 2.9-3 5.2-3 5.6 0 8.6 6.6 4.8 11L23 48Z" fill="#DC2626" />
+                  </g>
+                  <g transform="translate(52 18) rotate(12)">
+                    <rect width="46" height="64" rx="7" fill="#FFFDF8" stroke="url(#bnGold)" stroke-width="2" />
+                    <text x="8" y="18" fill="#0F172A" font-size="13" font-weight="900" font-family="Inter, sans-serif">A</text>
+                    <path d="M23 24c-6 8-10 13-10 19a6.5 6.5 0 0 0 9.4 5.8L20 55h6l-2.4-6.2A6.5 6.5 0 0 0 33 43c0-6-4-11-10-19Z" fill="#0F172A" />
+                  </g>
+                  <g transform="translate(36 74)">
+                    <ellipse cx="26" cy="20" rx="22" ry="9" fill="#000" opacity="0.45" />
+                    <rect x="4" y="8" width="44" height="10" fill="#991B1B" />
+                    <ellipse cx="26" cy="18" rx="22" ry="8" fill="#991B1B" />
+                    <ellipse cx="26" cy="8" rx="22" ry="8" fill="#EF4444" stroke="#FFFDF8" stroke-width="2.4" stroke-dasharray="6 4" />
+                  </g>
+                </svg>
+              }
+              @default {
+                <svg viewBox="0 0 120 120" width="112" height="112" fill="none">
+                  <defs>
+                    <linearGradient id="bnShield" x1="20" y1="14" x2="96" y2="106" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#38BDF8" />
+                      <stop offset="52%" stop-color="#1475E1" />
+                      <stop offset="100%" stop-color="#0C4A6E" />
+                    </linearGradient>
+                    <linearGradient id="bnCoin" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="#FFFBEB" />
+                      <stop offset="100%" stop-color="#D97706" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="60" cy="58" r="46" fill="#38BDF8" opacity="0.2" />
+                  <path d="M60 16 92 29v24c0 21-13.5 37-32 43-18.5-6-32-22-32-43V29L60 16Z" fill="url(#bnShield)" stroke="url(#bnCoin)" stroke-width="2.5" />
+                  <circle cx="60" cy="54" r="19" fill="url(#bnCoin)" stroke="#FFFBEB" stroke-width="2" />
+                  <text x="60" y="60" text-anchor="middle" fill="#451A03" font-size="14" font-weight="900" font-family="Inter, sans-serif">1%</text>
+                </svg>
+              }
+            }
+          </div>
+
+          <div class="promo-content">
+            <span class="promo-tag">{{ banner.tagKey | t }}</span>
+            <h2 class="promo-title">{{ banner.titleKey | t }}</h2>
+            <p class="promo-sub">
+              @if (banner.id === 'tournaments' && liveTournamentPool() !== '0.00') {
+                {{ 'lobby.carousel.b1_pool' | t: { amount: liveTournamentPool() } }}
+              } @else {
+                {{ banner.subKey | t }}
+              }
+            </p>
+            <span class="promo-cta">
+              <span>{{ banner.ctaKey | t }}</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </span>
+          </div>
+        </a>
+      }
+    </div>
+
+    <div class="carousel-dots" role="tablist">
+      @for (banner of promoBanners; track banner.id; let idx = $index) {
+        <button
+          type="button"
+          class="carousel-dot"
+          [class.carousel-dot-active]="activeBannerIndex() === idx"
+          [attr.aria-label]="banner.titleKey | t"
+          (click)="goToBanner(idx)"
+        ></button>
+      }
+    </div>
+  </div>
+
+  <div class="games-section">
+    <div class="section-head">
+      <h2 class="section-title">{{ 'lobby.games_title' | t }}</h2>
+    </div>
+
+    <div class="poster-grid">
+      @for (card of gamePosters; track card.code) {
+        <a
+          [routerLink]="['/games', card.slug]"
+          class="poster-card"
+          (click)="onLightTap()"
+        >
+          <app-game-cover [game]="card.code" />
+          <div class="poster-overlay">
+            <div class="poster-live-pill num">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span>{{ posterCountText(card) }}</span>
+            </div>
+            <div class="poster-footer">
+              <span class="poster-title">{{ card.titleKey | t }}</span>
+              <span class="poster-play">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <polygon points="7 4 20 12 7 20 7 4" />
+                </svg>
+              </span>
+            </div>
+          </div>
+        </a>
+      }
+    </div>
+  </div>
+
+  <div class="live-strip-card">
+    <div class="live-feed" aria-live="polite">
+      <span class="live-dot" aria-hidden="true"></span>
+      @if (activeTicker(); as item) {
+        <span class="ticker-text">
+          <strong class="ticker-user">&#64;{{ handleClean(item.username) }}</strong>
+          {{ 'lobby.won_ticker' | t: { game: gameLocative(item.game_code), amount: (item.payout_amount | ton) } }}
+        </span>
+      } @else {
+        <span class="ticker-text">{{ 'lobby.ticker_default' | t }}</span>
+      }
+    </div>
+
+    <a routerLink="/leaderboard" class="ranking-pill" (click)="onLightTap()">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 20v-7h4v7M10 20V5h4v15M15 20v-10h4v10" />
+      </svg>
+      <span>{{ 'lobby.ranking_pill' | t }}</span>
+    </a>
+  </div>
+</section>

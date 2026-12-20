@@ -1,0 +1,210 @@
+<section class="match-shell">
+  <header class="opp-strip">
+    @if (isSpectator()) {
+      <div class="strip-identity">
+        <button type="button" class="menu-btn" [attr.aria-label]="'common.back' | t" (click)="backToLobby()">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <span class="spectate-pill">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>{{ 'spectate.badge' | t }}</span>
+        </span>
+      </div>
+    } @else {
+      <div class="strip-identity">
+        <app-avatar-timer
+          size="sm"
+          [name]="opponentName()"
+          [active]="isOpponentTurn()"
+          [secondsLeft]="isOpponentTurn() ? secondsLeft() : null"
+          [totalSeconds]="turnTotalSeconds()"
+          [showSeconds]="isOpponentTurn()"
+        />
+        <div class="strip-meta">
+          <span class="strip-name">{{ opponentName() }}</span>
+          <span class="strip-sub">{{ gameLabel() }}</span>
+        </div>
+      </div>
+    }
+
+    <div class="strip-right">
+      <div class="pot-pill num">
+        <span class="pot-label">{{ 'match.bank' | t }}</span>
+        <span class="pot-val">{{ netPotDisplay() }} TON</span>
+      </div>
+
+      <button
+        type="button"
+        class="menu-btn"
+        aria-label="O‘yin menyusi"
+        (click)="openMenu()"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  @if (moveError()) {
+    <div class="match-error" role="alert">{{ moveError() }}</div>
+  }
+
+  <main class="match-stage">
+    @if (!currentState()) {
+      <app-skeleton variant="board" />
+    } @else {
+      @switch (gameCode()) {
+        @case ('bura') {
+          <app-bura-table
+            [state]="asBura()"
+            [myUserId]="myUserId()"
+            [isSpectator]="isSpectator()"
+            (moveSubmitted)="sendMove($event)"
+          />
+        }
+        @case ('checkers') {
+          <app-checkers-board
+            [state]="asCheckers()"
+            [myUserId]="myUserId()"
+            [isSpectator]="isSpectator()"
+            (moveSubmitted)="sendMove($event)"
+          />
+        }
+        @case ('chess') {
+          <app-chess-board
+            [state]="asChess()"
+            [myUserId]="myUserId()"
+            [isSpectator]="isSpectator()"
+            (moveSubmitted)="sendMove($event)"
+          />
+        }
+        @case ('poker') {
+          <app-poker-table
+            [state]="asPoker()"
+            [myUserId]="myUserId()"
+            (moveSubmitted)="sendMove($event)"
+          />
+        }
+      }
+    }
+  </main>
+
+  @if (finishedMessage() && !rematchOpen() && !isSpectator()) {
+    <div class="finished-bar">
+      <button type="button" class="btn btn-primary fb-btn" (click)="rematchOpen.set(true)">
+        {{ 'match.result_rematch' | t }}
+      </button>
+      <button type="button" class="btn btn-secondary fb-btn" (click)="backToLobby()">
+        {{ 'match.back_lobby' | t }}
+      </button>
+    </div>
+  }
+
+  @if (isSpectator()) {
+    <footer class="player-strip spectate-footer">
+      <span class="spectate-note">{{ 'spectate.readonly_note' | t }}</span>
+      <button type="button" class="btn btn-secondary btn-sm" (click)="backToLobby()">
+        {{ 'match.back_lobby' | t }}
+      </button>
+    </footer>
+  } @else {
+  <footer class="player-strip">
+    @if (activeReaction()) {
+      <div class="reaction-toast" role="status">{{ activeReaction() }}</div>
+    }
+
+    @if (reactionsOpen()) {
+      <div class="reaction-menu" role="menu" aria-label="Tezkor reaksiyalar">
+        @for (phrase of quickReactions; track phrase) {
+          <button type="button" class="reaction-chip" (click)="sendQuickReaction(phrase)">
+            {{ phrase }}
+          </button>
+        }
+      </div>
+    }
+
+    <div class="strip-identity">
+      <app-avatar-timer
+        size="sm"
+        [userId]="session.user()?.id"
+        [name]="session.displayName()"
+        [avatarUrl]="session.avatarUrl()"
+        [elo]="session.eloRating()"
+        [active]="isMyTurn()"
+        [secondsLeft]="isMyTurn() ? secondsLeft() : null"
+        [totalSeconds]="turnTotalSeconds()"
+        [showSeconds]="isMyTurn()"
+      />
+      <div class="strip-meta">
+        <span class="strip-name">{{ session.handleLabel() || session.displayName() }}</span>
+        <span class="strip-elo num">ELO {{ session.eloRating() }}</span>
+      </div>
+    </div>
+
+    <div class="strip-right">
+      <span
+        class="turn-pill"
+        [class.turn-pill-active]="isMyTurn()"
+        [class.turn-pill-wait]="!isMyTurn() && !finishedMessage()"
+      >
+        {{ turnStatusLabel() }}
+      </span>
+
+      <button
+        type="button"
+        class="react-btn"
+        [class.react-btn-open]="reactionsOpen()"
+        aria-label="Tezkor reaksiya"
+        (click)="toggleReactions()"
+      >
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+        </svg>
+      </button>
+    </div>
+  </footer>
+  }
+</section>
+
+<app-match-sheets
+  [matchId]="matchId()"
+  [gameCode]="gameCode()"
+  [isFinished]="!!finishedMessage()"
+  [isSpectator]="isSpectator()"
+  [rngSeedHash]="activeRngHash()"
+  [rngSeed]="finishedMessage()?.rng_seed ?? ''"
+  [menuOpen]="menuOpen()"
+  [fairPlayOpen]="fairPlayOpen()"
+  [helpOpen]="helpOpen()"
+  (menuClosed)="menuOpen.set(false)"
+  (fairPlayClosed)="fairPlayOpen.set(false)"
+  (helpClosed)="helpOpen.set(false)"
+  (openFairPlay)="openFairPlaySheet()"
+  (openHelp)="openHelpSheet()"
+  (forfeitConfirmed)="confirmForfeit()"
+  (goLobby)="backToLobby()"
+/>
+
+@if (finishedMessage(); as finished) {
+  @if (!isSpectator()) {
+  <app-rematch-sheet
+    [open]="rematchOpen()"
+    [finished]="finished"
+    [myUserId]="myUserId()"
+    [stakeRaw]="stakeRaw()"
+    [walletBalanceRaw]="session.balanceText()"
+    [secondsLeft]="rematchSeconds()"
+    [submitting]="rematchSubmitting()"
+    (closed)="rematchOpen.set(false)"
+    (rematchClick)="requestRematch(false)"
+    (doubleClick)="requestRematch(true)"
+    (lobbyClick)="backToLobby()"
+  />
+  }
+}

@@ -1,0 +1,301 @@
+<app-bottom-sheet
+  [open]="menuOpen()"
+  [title]="'poker.table_menu' | t"
+  [subtitle]="tableName() + ' · ' + maxSeats() + '-Max'"
+  (closed)="menuClosed.emit()"
+>
+  <div class="sheet-stack">
+    <button type="button" class="menu-item" [disabled]="!isHeroSeated()" (click)="toggleSitOutClick.emit()">
+      <span class="menu-icon">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          @if (heroSittingOut()) {
+            <polygon points="6 4 20 12 6 20 6 4" />
+          } @else {
+            <path d="M8 5v14M16 5v14" />
+          }
+        </svg>
+      </span>
+      <span>{{ heroSittingOut() ? ('poker.sit_in' | t) : ('poker.sit_out' | t) }}</span>
+    </button>
+
+    <button type="button" class="menu-item" [disabled]="!isHeroSeated()" (click)="openRebuyClick.emit()">
+      <span class="menu-icon">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v8M8 12h8" />
+        </svg>
+      </span>
+      <span>{{ 'poker.rebuy' | t }}</span>
+    </button>
+
+    <button type="button" class="menu-item menu-danger" [disabled]="!isHeroSeated()" (click)="openCashOutClick.emit()">
+      <span class="menu-icon">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <path d="M16 17l5-5-5-5M21 12H9" />
+        </svg>
+      </span>
+      <span>{{ 'poker.cash_out' | t }}</span>
+    </button>
+
+    <button type="button" class="menu-item" (click)="openFairPlayClick.emit()">
+      <span class="menu-icon">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3Z" />
+          <path d="M9 12l2 2 4-4" />
+        </svg>
+      </span>
+      <span>Fair Play RNG Hash</span>
+    </button>
+
+    <button type="button" class="menu-item" (click)="openHelpClick.emit()">
+      <span class="menu-icon">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2 1-1.2 1.8M12 17h.01" />
+        </svg>
+      </span>
+      <span>{{ 'common.help' | t }}</span>
+    </button>
+  </div>
+
+  <div sheet-footer>
+    <button type="button" class="btn btn-secondary full-btn" (click)="goLobbyClick.emit()">
+      {{ 'poker.back_lobby' | t }}
+    </button>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="buyInOpen()"
+  [title]="'poker.sit_title' | t"
+  [subtitle]="'O‘rin #' + (buyInSeatIndex() + 1) + ' · ' + tableName()"
+  (closed)="buyInClosed.emit()"
+>
+  <div class="sheet-stack">
+    <div class="kv-grid">
+      <div class="kv-box">
+        <span class="kv-label">{{ 'poker.wallet_balance' | t }}</span>
+        <span class="kv-val num">{{ formatTonValue(walletBalanceRaw()) }} TON</span>
+      </div>
+      <div class="kv-box">
+        <span class="kv-label">{{ 'poker.buyin_limit' | t }}</span>
+        <span class="kv-val num">{{ formatTonValue(minBuyInRaw()) }} – {{ formatTonValue(maxBuyInRaw()) }}</span>
+      </div>
+    </div>
+
+    @if (!canAffordMinBuyIn()) {
+      <div class="warn-box">
+        <span>{{ 'poker.buyin_insufficient' | t }}</span>
+        <a routerLink="/wallet" [queryParams]="{ tab: 'deposit' }" class="warn-link" (click)="buyInClosed.emit()">
+          {{ 'poker.top_up_wallet' | t }}
+        </a>
+      </div>
+    } @else {
+      <div class="amount-box">
+        <span class="amount-main num">{{ formatNanoTonValue(buyInAmountNano()) }} TON</span>
+        <span class="kv-label num">{{ buyInFormattedByUnit() }}</span>
+      </div>
+
+      <input
+        type="range"
+        class="poker-range"
+        [min]="0"
+        [max]="sliderSteps"
+        [step]="1"
+        [ngModel]="buyInSliderValue()"
+        (ngModelChange)="buyInSliderChange.emit($event)"
+        aria-label="Buy-in summasi"
+      />
+
+      <div class="preset-row">
+        <button type="button" class="preset-pill num" (click)="buyInPresetClick.emit('min')">Min</button>
+        <button type="button" class="preset-pill num" (click)="buyInPresetClick.emit('mid')">50%</button>
+        <button type="button" class="preset-pill num" (click)="buyInPresetClick.emit('max')">Max</button>
+      </div>
+
+      <label class="toggle-row">
+        <div class="toggle-copy">
+          <span class="toggle-title">{{ 'poker.auto_topup' | t }}</span>
+          <span class="kv-label">{{ 'poker.auto_topup_desc' | t }}</span>
+        </div>
+        <input
+          type="checkbox"
+          class="toggle-input"
+          [checked]="buyInAutoTopUp()"
+          (change)="buyInAutoTopUpChange.emit($any($event.target).checked)"
+        />
+      </label>
+    }
+  </div>
+
+  <div sheet-footer>
+    <button
+      type="button"
+      class="btn btn-primary full-btn num"
+      [disabled]="!canAffordMinBuyIn() || submittingSit()"
+      (click)="confirmSitClick.emit()"
+    >
+      {{ submittingSit() ? 'Kutilmoqda...' : 'O‘tirish · ' + formatNanoTonValue(buyInAmountNano()) + ' TON' }}
+    </button>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="rebuyOpen()"
+  [title]="'poker.rebuy' | t"
+  [subtitle]="tableName()"
+  (closed)="rebuyClosed.emit()"
+>
+  <div class="sheet-stack">
+    <div class="kv-grid">
+      <div class="kv-box">
+        <span class="kv-label">{{ 'poker.current_stack' | t }}</span>
+        <span class="kv-val num">{{ formatTonValue(heroStackRaw()) }} TON</span>
+      </div>
+      <div class="kv-box">
+        <span class="kv-label">{{ 'poker.wallet_balance' | t }}</span>
+        <span class="kv-val num">{{ formatTonValue(walletBalanceRaw()) }} TON</span>
+      </div>
+    </div>
+
+    @if (isRebuyMaxZero()) {
+      <div class="warn-box">
+        <span>Stek maksimum darajada yoki hamyon balansi yetarli emas.</span>
+      </div>
+    } @else if (rebuyMinAllowedNano() > rebuyMaxAllowedNano()) {
+      <div class="warn-box">
+        <span>Minimal stek limitiga yetish uchun hamyonda mablag‘ yetarli emas.</span>
+      </div>
+    } @else {
+      <div class="amount-box">
+        <span class="amount-main num">+{{ formatNanoTonValue(rebuyAmountNano()) }} TON</span>
+        <span class="kv-label num">
+          Yangi stek: {{ formatNanoTonValue(heroStackNano() + rebuyAmountNano()) }} TON
+        </span>
+      </div>
+
+      <input
+        type="range"
+        class="poker-range"
+        [min]="0"
+        [max]="sliderSteps"
+        [step]="1"
+        [ngModel]="rebuySliderValue()"
+        (ngModelChange)="rebuySliderChange.emit($event)"
+        aria-label="Rebuy summasi"
+      />
+
+      @if (heroInActiveHand()) {
+        <p class="kv-label">Faol qo‘l tugagandan so‘ng chip stekka avtomatik qo‘shiladi.</p>
+      }
+    }
+  </div>
+
+  <div sheet-footer>
+    <button
+      type="button"
+      class="btn btn-primary full-btn num"
+      [disabled]="!canSubmitRebuy() || submittingRebuy()"
+      (click)="confirmRebuyClick.emit()"
+    >
+      {{ submittingRebuy() ? 'Yuborilmoqda...' : 'Qo‘shish · ' + formatNanoTonValue(rebuyAmountNano()) + ' TON' }}
+    </button>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="cashOutOpen()"
+  [title]="'poker.cash_out' | t"
+  [subtitle]="tableName()"
+  (closed)="cashOutClosed.emit()"
+>
+  <div class="sheet-stack">
+    <div class="amount-box">
+      <span class="amount-main num">{{ formatTonValue(heroStackRaw()) }} TON</span>
+      <span class="kv-label">Stoldagi joriy stek</span>
+    </div>
+    <p class="kv-label">
+      @if (heroInActiveHand()) {
+        Siz hozir faol qo‘ldasiz. Tasdiqlasangiz qo‘lingiz Fold bo‘ladi va qo‘l tugagach barcha chip hamyoningizga qaytariladi.
+      } @else {
+        Tasdiqlaganingizda barcha chip darhol hamyoningizga qaytariladi.
+      }
+    </p>
+  </div>
+
+  <div sheet-footer class="footer-pair">
+    <button type="button" class="btn btn-secondary" (click)="cashOutClosed.emit()">
+      {{ 'common.cancel' | t }}
+    </button>
+    <button type="button" class="btn btn-danger" [disabled]="submittingStand()" (click)="confirmCashOutClick.emit()">
+      {{ submittingStand() ? ('common.waiting' | t) : ('poker.stand_btn' | t) }}
+    </button>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="fairPlayOpen()"
+  title="Fair Play RNG Hash"
+  subtitle="SHA-256 adolatli aralashtirish tekshiruvi"
+  (closed)="fairPlayClosed.emit()"
+>
+  <div class="sheet-stack">
+    <div class="kv-box">
+      <span class="kv-label">{{ 'poker.fair_policy' | t }}</span>
+      <span class="kv-val">{{ 'poker.fair_nfd' | t }}</span>
+    </div>
+
+    <div class="kv-box">
+      <div class="hash-head">
+        <span class="kv-label">Joriy Seed Hash</span>
+        @if (activeRngHash()) {
+          <button type="button" class="copy-btn" (click)="copyClick.emit({ value: activeRngHash(), label: 'Hash' })">
+            Nusxalash
+          </button>
+        }
+      </div>
+      <code class="hash-value num">{{ activeRngHash() || 'Yangi qo‘l boshlanganda yaratiladi' }}</code>
+    </div>
+
+    <div class="kv-box">
+      <div class="hash-head">
+        <span class="kv-label">
+          Oxirgi ochilgan Seed
+          @if (latestSeedHand()) {
+            (#{{ latestSeedHand() }})
+          }
+        </span>
+        @if (activeRngSeed()) {
+          <button type="button" class="copy-btn" (click)="copyClick.emit({ value: activeRngSeed(), label: 'Seed' })">
+            Nusxalash
+          </button>
+        }
+      </div>
+      <code class="hash-value num">{{ activeRngSeed() ? formatHashPreview(activeRngSeed()) : 'Qo‘l yakunlanganda ochiladi' }}</code>
+    </div>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="helpOpen()"
+  [title]="'poker.help_title' | t"
+  [subtitle]="'poker.help_sub' | t"
+  (closed)="helpClosed.emit()"
+>
+  <div class="sheet-stack">
+    <p class="kv-label"><strong>{{ 'poker.fair_nfd' | t }}</strong> · SHA-256</p>
+    <p class="kv-label">{{ 'poker.help_sidepot' | t }}</p>
+    <p class="kv-label">{{ 'poker.help_timebank' | t }}</p>
+
+    <div class="rank-list">
+      @for (item of handRankGuide; track item.name; let idx = $index) {
+        <div class="rank-row">
+          <span class="rank-num num">{{ idx + 1 }}</span>
+          <span class="rank-name">{{ item.name }}</span>
+          <span class="rank-ex">{{ item.example }}</span>
+        </div>
+      }
+    </div>
+  </div>
+</app-bottom-sheet>

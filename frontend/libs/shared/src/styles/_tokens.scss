@@ -1,0 +1,224 @@
+:root,
+html[data-theme="royal_stake"] {
+  --bg-app: #0D1520;
+  --bg-surface: #162231;
+  --bg-elevated: #1E2E42;
+  --bg-hover: #273B54;
+  --bg-inset: #091019;
+  --header-glass: rgba(13, 21, 32, 0.88);
+  --nav-glass: rgba(13, 21, 32, 0.94);
+
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  --text-primary: #F8FAFC;
+  --text-secondary: #A2B3C8;
+  --text-muted: #6E829B;
+
+  --accent-primary: #00E701;
+  --accent-primary-hover: #00F501;
+  --accent-primary-lip: #009E01;
+  --text-on-primary: #07130B;
+
+  --accent-emerald: #00E701;
+  --accent-emerald-lip: #009E01;
+  --accent-emerald-bg: rgba(0, 231, 1, 0.13);
+  --accent-emerald-border: rgba(0, 231, 1, 0.34);
+
+  --accent-ton: #1475E1;
+  --accent-ton-hover: #2383F0;
+  --accent-ton-lip: #0D4E99;
+  --accent-ton-bg: rgba(20, 117, 225, 0.16);
+  --accent-ton-border: rgba(20, 117, 225, 0.38);
+
+  --accent-violet: #7C3AED;
+  --accent-violet-hover: #8B5CF6;
+  --accent-violet-lip: #5422B5;
+  --accent-indigo: #6E42E5;
+  --accent-royal-deep: #3B256B;
+  --accent-violet-bg: rgba(124, 58, 237, 0.18);
+  --accent-violet-border: rgba(124, 58, 237, 0.42);
+
+  --accent-gold: #F5B700;
+  --accent-gold-hover: #FFC826;
+  --accent-gold-lip: #B88700;
+  --text-on-gold: #1B1200;
+  --accent-gold-bg: rgba(245, 183, 0, 0.14);
+  --accent-gold-border: rgba(245, 183, 0, 0.36);
+
+  --accent-danger: #F04438;
+  --accent-danger-lip: #B42318;
+  --accent-danger-bg: rgba(240, 68, 56, 0.15);
+  --accent-danger-border: rgba(240, 68, 56, 0.36);
+
+  --glow-hero: radial-gradient(circle at 85% 0%, rgba(110, 66, 229, 0.36) 0%, rgba(59, 37, 107, 0.16) 44%, transparent 72%);
+  --glow-gold: radial-gradient(circle at 50% 0%, rgba(245, 183, 0, 0.24) 0%, transparent 65%);
+  --glow-win: radial-gradient(circle at 50% 100%, rgba(0, 231, 1, 0.16) 0%, transparent 65%);
+  --ambient-bg:
+    radial-gradient(ellipse 90% 42% at 50% -10%, rgba(110, 66, 229, 0.18) 0%, transparent 70%),
+    radial-gradient(ellipse 60% 35% at 100% 10%, rgba(20, 117, 225, 0.12) 0%, transparent 65%);
+
+  --felt-center: #197053;
+  --felt-mid: #0F4735;
+  --felt-edge: #07261C;
+  --felt-rail-outer: #462D1D;
+  --felt-rail-mid: #271810;
+  --felt-rail-inner: #121B28;
+  --felt-gold-trim: rgba(245, 183, 0, 0.48);
+
+  --board-chess-light: #F3E6CE;
+  --board-chess-dark: #9D6A40;
+  --board-chess-frame: #3E2614;
+
+  --board-checkers-light: #E8E3D9;
+  --board-checkers-dark: #283A4E;
+  --board-checkers-frame: #162231;
+
+  --card-paper: #FFFDF9;
+  --card-red: #DC2626;
+  --card-black: #0F172A;
+  --card-back-primary: #1A2456;
+  --card-back-gold: #F5B700;
+
+  --skeleton-base: rgba(255, 255, 255, 0.055);
+  --skeleton-shine: rgba(255, 255, 255, 0.13);
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  --ease-tactile: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --shadow-surface: 0 6px 20px rgba(3, 8, 16, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --shadow-elevated: 0 14px 36px rgba(3, 8, 16, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 6px 16px rgba(0, 0, 0, 0.48);
+  --shadow-sheet: 0 -14px 44px rgba(0, 0, 0, 0.65);
+  --shadow-cover: 0 10px 26px rgba(2, 6, 14, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme="stake_ocean"] {
+  --bg-app: #0F212E;
+  --bg-surface: #1A2C38;
+  --bg-elevated: #213743;
+  --bg-hover: #2C4655;
+  --bg-inset: #091722;
+  --header-glass: rgba(15, 33, 46, 0.9);
+  --nav-glass: rgba(15, 33, 46, 0.95);
+
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-strong: rgba(255, 255, 255, 0.11);
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #B1BAD3;
+  --text-muted: #768AA3;
+
+  --accent-primary: #00E701;
+  --accent-primary-hover: #00F501;
+  --accent-primary-lip: #009E01;
+  --text-on-primary: #07130B;
+
+  --accent-emerald: #00E701;
+  --accent-emerald-lip: #009E01;
+  --accent-emerald-bg: rgba(0, 231, 1, 0.13);
+  --accent-emerald-border: rgba(0, 231, 1, 0.34);
+
+  --accent-ton: #1475E1;
+  --accent-ton-hover: #2383F0;
+  --accent-ton-lip: #0D4E99;
+  --accent-ton-bg: rgba(20, 117, 225, 0.16);
+  --accent-ton-border: rgba(20, 117, 225, 0.4);
+
+  --accent-violet: #5D6CEB;
+  --accent-violet-hover: #7180F5;
+  --accent-violet-lip: #3C49B0;
+  --accent-indigo: #4B5BE0;
+  --accent-royal-deep: #243850;
+  --accent-violet-bg: rgba(93, 108, 235, 0.16);
+  --accent-violet-border: rgba(93, 108, 235, 0.38);
+
+  --glow-hero: radial-gradient(circle at 85% 0%, rgba(20, 117, 225, 0.3) 0%, rgba(33, 55, 67, 0.18) 46%, transparent 72%);
+  --ambient-bg:
+    radial-gradient(ellipse 85% 40% at 50% -10%, rgba(20, 117, 225, 0.16) 0%, transparent 68%),
+    radial-gradient(ellipse 60% 30% at 100% 8%, rgba(0, 231, 1, 0.08) 0%, transparent 60%);
+
+  --felt-center: #166550;
+  --felt-mid: #0D3F33;
+  --felt-edge: #06211B;
+  --felt-rail-outer: #344452;
+  --felt-rail-mid: #1F2D3A;
+  --felt-rail-inner: #0E1B24;
+  --felt-gold-trim: rgba(245, 183, 0, 0.38);
+
+  --board-checkers-light: #E2E7EB;
+  --board-checkers-dark: #213743;
+  --board-checkers-frame: #0F212E;
+}
+
+html[data-theme="roobet_midnight"] {
+  --bg-app: #141024;
+  --bg-surface: #1F1836;
+  --bg-elevated: #2B224A;
+  --bg-hover: #372C5E;
+  --bg-inset: #0E0B1A;
+  --header-glass: rgba(20, 16, 36, 0.9);
+  --nav-glass: rgba(20, 16, 36, 0.95);
+
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(245, 183, 0, 0.18);
+
+  --text-primary: #FAF7FF;
+  --text-secondary: #B9ACD6;
+  --text-muted: #8474AA;
+
+  --accent-primary: #F5B700;
+  --accent-primary-hover: #FFC826;
+  --accent-primary-lip: #B88700;
+  --text-on-primary: #1B1200;
+
+  --accent-emerald: #00E701;
+  --accent-emerald-lip: #009E01;
+  --accent-emerald-bg: rgba(0, 231, 1, 0.13);
+  --accent-emerald-border: rgba(0, 231, 1, 0.34);
+
+  --accent-ton: #1475E1;
+  --accent-ton-hover: #2584F2;
+  --accent-ton-lip: #0D4E99;
+  --accent-ton-bg: rgba(20, 117, 225, 0.18);
+  --accent-ton-border: rgba(20, 117, 225, 0.42);
+
+  --accent-violet: #7C3AED;
+  --accent-violet-hover: #8B5CF6;
+  --accent-violet-lip: #5422B5;
+  --accent-indigo: #6E42E5;
+  --accent-royal-deep: #3B256B;
+  --accent-violet-bg: rgba(124, 58, 237, 0.24);
+  --accent-violet-border: rgba(124, 58, 237, 0.5);
+
+  --glow-hero: radial-gradient(circle at 82% -10%, rgba(124, 58, 237, 0.48) 0%, rgba(245, 183, 0, 0.16) 44%, transparent 74%);
+  --ambient-bg:
+    radial-gradient(ellipse 90% 45% at 50% -12%, rgba(124, 58, 237, 0.28) 0%, transparent 70%),
+    radial-gradient(ellipse 55% 32% at 92% 10%, rgba(245, 183, 0, 0.12) 0%, transparent 62%);
+
+  --felt-center: #392266;
+  --felt-mid: #241446;
+  --felt-edge: #130A29;
+  --felt-rail-outer: #4B2E1E;
+  --felt-rail-mid: #2D1A12;
+  --felt-rail-inner: #1A1230;
+  --felt-gold-trim: rgba(245, 183, 0, 0.58);
+
+  --board-chess-light: #F4E8D4;
+  --board-chess-dark: #875599;
+  --board-chess-frame: #2D1B42;
+
+  --board-checkers-light: #ECE6F6;
+  --board-checkers-dark: #3B2963;
+  --board-checkers-frame: #1E1438;
+
+  --card-back-primary: #341A6B;
+  --card-back-gold: #F5B700;
+
+  --skeleton-base: rgba(185, 172, 214, 0.08);
+  --skeleton-shine: rgba(245, 183, 0, 0.14);
+}

@@ -1,0 +1,260 @@
+<section class="flex flex-col gap-3 leaderboard-page">
+  <div class="page-head">
+    <h1 class="m-0 text-xl font-extrabold tracking-tight">{{ 'leaderboard.title' | t }}</h1>
+    <p class="m-0 mt-0.5 text-xs muted-copy">{{ 'leaderboard.subtitle' | t }}</p>
+  </div>
+
+  <div class="switch-bar" role="tablist">
+    <button
+      type="button"
+      class="switch-btn"
+      [class.switch-btn-active]="activeTab() === 'rating'"
+      [attr.aria-selected]="activeTab() === 'rating'"
+      (click)="setTab('rating')"
+    >
+      <span>{{ 'leaderboard.tab_rating' | t }}</span>
+    </button>
+    <button
+      type="button"
+      class="switch-btn"
+      [class.switch-btn-active]="activeTab() === 'quests'"
+      [attr.aria-selected]="activeTab() === 'quests'"
+      (click)="setTab('quests')"
+    >
+      <span>{{ 'leaderboard.tab_quests' | t }}</span>
+      @if (claimableCount() > 0) {
+        <span class="claim-dot-badge num">{{ claimableCount() }}</span>
+      }
+    </button>
+  </div>
+
+  @if (error()) {
+    <div class="alert-danger">
+      <span>{{ error() }}</span>
+      <button type="button" class="inline-retry" (click)="refreshActiveTab()">{{ 'common.retry' | t }}</button>
+    </div>
+  }
+
+  @if (activeTab() === 'rating') {
+    @if (periodStart()) {
+      <div class="meta-strip">
+        <span class="text-xs muted-copy num">
+          {{ 'leaderboard.week_start' | t }} <strong>{{ periodStart() | date: 'dd.MM.yyyy' : 'UTC' }}</strong> (UTC)
+        </span>
+        <span class="pill pill-violet num">{{ 'leaderboard.top_n' | t: { count: entries().length } }}</span>
+      </div>
+    }
+
+    @if (loadingLeaderboard() && entries().length === 0) {
+      <app-skeleton variant="podium" />
+      <div class="card px-3.5 py-2">
+        <app-skeleton variant="tx-row" [count]="4" />
+      </div>
+    } @else if (entries().length === 0) {
+      <div class="card px-4 py-8 flex flex-col items-center gap-2.5 text-center">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 20v-7h4v7M10 20V5h4v15M15 20v-10h4v10" />
+          </svg>
+        </div>
+        <p class="m-0 text-sm font-bold">{{ 'leaderboard.empty_title' | t }}</p>
+        <p class="m-0 text-xs muted-copy">{{ 'leaderboard.empty_sub' | t }}</p>
+      </div>
+    } @else {
+      <div class="podium-grid">
+        @for (slot of podiumSlots(); track slot.rank) {
+          @if (slot.entry; as player) {
+            <article
+              class="podium-card"
+              [class.podium-first]="slot.rank === 1"
+              [class.podium-second]="slot.rank === 2"
+              [class.podium-third]="slot.rank === 3"
+              [class.podium-me]="player.user_id === myUserId()"
+            >
+              @if (slot.rank === 1) {
+                <span class="crown-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                    <path d="M3 18h18l-1.5-10-4.7 4-2.8-6-2.8 6-4.7-4L3 18Zm1.5 2a1 1 0 0 0 0 2h15a1 1 0 1 0 0-2h-15Z" />
+                  </svg>
+                </span>
+              }
+
+              <app-user-avatar
+                [userId]="player.user_id"
+                [name]="displayName(player)"
+                [elo]="player.elo_rating"
+                [rank]="slot.rank"
+                [size]="slot.rank === 1 ? 56 : 46"
+              />
+
+              <div class="podium-name">{{ displayName(player) }}</div>
+              <div class="podium-profit num" [class]="profitClass(player.net_profit)">
+                {{ player.net_profit | ton: 'signed' }}
+              </div>
+              <div class="podium-meta num">
+                {{ 'leaderboard.wins_short' | t: { wins: player.wins } }} · ELO {{ player.elo_rating }}
+              </div>
+
+              <div class="podium-step num" [class]="'step-rank-' + slot.rank">#{{ slot.rank }}</div>
+            </article>
+          } @else {
+            <div class="podium-card podium-empty" [class.podium-first]="slot.rank === 1">
+              <div class="avatar-empty">—</div>
+              <div class="podium-meta">{{ 'common.empty' | t }}</div>
+              <div class="podium-step num">#{{ slot.rank }}</div>
+            </div>
+          }
+        }
+      </div>
+
+      @if (restEntries().length > 0) {
+        <div class="card overflow-hidden">
+          @for (entry of restEntries(); track entry.user_id) {
+            <article class="rank-row" [class.rank-row-me]="entry.user_id === myUserId()">
+              <span class="rank-num num">#{{ entry.rank }}</span>
+
+              <app-user-avatar
+                [userId]="entry.user_id"
+                [name]="displayName(entry)"
+                [elo]="entry.elo_rating"
+                [size]="38"
+              />
+
+              <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[13px] font-bold truncate">{{ displayName(entry) }}</span>
+                  @if (entry.user_id === myUserId()) {
+                    <span class="pill pill-emerald self-pill">{{ 'common.you' | t }}</span>
+                  }
+                </div>
+                <span class="text-[11px] dim-copy num">
+                  {{ 'leaderboard.wins_of' | t: { wins: entry.wins, total: entry.matches_played } }} · ELO {{ entry.elo_rating }}
+                </span>
+              </div>
+
+              <div class="shrink-0 flex flex-col items-end gap-0.5">
+                <span class="text-[13px] font-extrabold num" [class]="profitClass(entry.net_profit)">
+                  {{ entry.net_profit | ton: 'signed' }}
+                </span>
+                <span class="text-[10px] dim-copy">TON</span>
+              </div>
+            </article>
+          }
+        </div>
+      }
+    }
+
+    <aside class="my-rank-sticky">
+      <div class="my-rank-left">
+        <span class="my-rank-badge num">
+          {{ myRank() ? '#' + myRank()!.rank : '—' }}
+        </span>
+        <div class="flex flex-col gap-0.5 min-w-0">
+          <span class="text-xs font-extrabold">{{ 'leaderboard.your_rank' | t }}</span>
+          @if (myRank(); as me) {
+            <span class="text-[11px] muted-copy num">
+              {{ 'leaderboard.wins_of' | t: { wins: me.wins, total: me.matches_played } }} · ELO {{ me.elo_rating }}
+            </span>
+          } @else {
+            <span class="text-[11px] muted-copy">{{ 'leaderboard.no_games_week' | t }}</span>
+          }
+        </div>
+      </div>
+
+      <div class="my-rank-right">
+        <span class="text-sm font-extrabold num" [class]="profitClass(myRank()?.net_profit)">
+          {{ myRank()?.net_profit | ton: 'signed' }}
+        </span>
+        <span class="text-[10px] dim-copy">TON</span>
+      </div>
+    </aside>
+  } @else {
+    <div class="quest-banner card">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-col gap-0.5">
+          <span class="text-xs font-extrabold">{{ 'leaderboard.today_quests' | t }}</span>
+          <span class="text-[11px] muted-copy num">
+            {{ questDate() || 'UTC' }} · {{ 'leaderboard.resets_utc' | t }}
+          </span>
+        </div>
+        <span class="pill pill-gold num">+{{ totalQuestReward() | ton }} TON</span>
+      </div>
+    </div>
+
+    @if (loadingQuests() && quests().length === 0) {
+      <app-skeleton variant="tournament-card" [count]="3" />
+    } @else {
+      <div class="flex flex-col gap-3">
+        @for (quest of quests(); track quest.id) {
+          <article class="card quest-card" [class.quest-ready]="quest.completed && !quest.claimed" [class.quest-done]="quest.claimed">
+            <div class="flex items-start gap-3">
+              <div class="quest-icon" [class]="'quest-icon-' + questTone(quest.quest_code)" aria-hidden="true">
+                @switch (questTone(quest.quest_code)) {
+                  @case ('win') {
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4Z" />
+                      <path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" />
+                    </svg>
+                  }
+                  @case ('poker') {
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                      <path d="M12 2.5C9 6.6 4.5 9.8 4.5 13.7a4.2 4.2 0 0 0 6.5 3.5c-.2 1.8-.9 3.1-2.2 4.3h6.4c-1.3-1.2-2-2.5-2.2-4.3a4.2 4.2 0 0 0 6.5-3.5c0-3.9-4.5-7.1-7.5-11.2Z" />
+                    </svg>
+                  }
+                  @default {
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="6" width="18" height="12" rx="3" />
+                      <path d="M8 12h4M10 10v4M15.5 11h.01M17.5 13h.01" />
+                    </svg>
+                  }
+                }
+              </div>
+
+              <div class="flex-1 min-w-0 flex flex-col gap-1">
+                <div class="flex items-start justify-between gap-2">
+                  <h2 class="m-0 text-sm font-extrabold leading-snug">{{ quest.title }}</h2>
+                  <span class="pill pill-gold shrink-0 num">+{{ quest.reward_ton | ton }} TON</span>
+                </div>
+                <div class="flex items-center justify-between text-xs muted-copy num">
+                  <span>{{ 'leaderboard.progress' | t }} <strong>{{ quest.progress }} / {{ quest.target }}</strong></span>
+                  <span>{{ questPercent(quest) }}%</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="progress-track" role="progressbar" [attr.aria-valuenow]="questPercent(quest)" aria-valuemin="0" aria-valuemax="100">
+              <div
+                class="progress-fill"
+                [class.progress-emerald]="quest.completed || quest.claimed"
+                [class.progress-ton]="!quest.completed && !quest.claimed"
+                [style.width.%]="questPercent(quest)"
+              ></div>
+            </div>
+
+            @if (quest.claimed) {
+              <div class="claimed-row">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m5 12 4 4L19 6" />
+                </svg>
+                <span>{{ 'leaderboard.claimed' | t }}</span>
+              </div>
+            } @else if (quest.completed) {
+              <button
+                type="button"
+                class="btn btn-primary w-full"
+                [disabled]="claimingId() === quest.id"
+                (click)="claimQuest(quest)"
+              >
+                {{ claimingId() === quest.id ? ('leaderboard.claiming' | t) : (('leaderboard.claim' | t) + ' · +' + (quest.reward_ton | ton) + ' TON') }}
+              </button>
+            } @else {
+              <div class="pending-row num">
+                {{ 'leaderboard.remaining' | t: { count: remainingCount(quest) } }}
+              </div>
+            }
+          </article>
+        }
+      </div>
+    }
+  }
+</section>

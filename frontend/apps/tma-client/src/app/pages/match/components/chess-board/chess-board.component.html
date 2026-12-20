@@ -1,0 +1,150 @@
+<div class="ch-wrap">
+  <div class="ch-meta-bar">
+    <span class="ch-role-pill">
+      <span class="ch-role-dot" [class.ch-dot-white]="state().your_color === 'white'" [class.ch-dot-black]="state().your_color === 'black'"></span>
+      <span>{{ roleLabel() }}</span>
+    </span>
+
+    @if (state().in_check && !state().finished) {
+      <span class="pill pill-danger">SHAH!</span>
+    }
+
+    <span class="ch-move-pill num">Yurish: {{ state().move_count }}</span>
+  </div>
+
+  <div class="ch-captured-strip" [attr.aria-label]="'Raqib yutgan donalar'">
+    <div class="ch-cap-pieces">
+      @for (code of topCapturedPieces(); track $index) {
+        <span class="ch-cap-icon">
+          <app-chess-piece [piece]="code" [size]="18" />
+        </span>
+      }
+      @if (topCapturedPieces().length === 0) {
+        <span class="ch-cap-empty">Yutilgan donalar yo‘q</span>
+      }
+      @if (topAdvantage() > 0) {
+        <span class="ch-adv-badge num">+{{ topAdvantage() }}</span>
+      }
+    </div>
+
+    @if (hasClocks()) {
+      <div
+        class="ch-clock num"
+        [class.ch-clock-active]="topClockActive()"
+        [class.ch-clock-urgent]="topClockActive() && topClockUrgent()"
+        [class.ch-clock-white]="topIsWhite()"
+        [class.ch-clock-black]="!topIsWhite()"
+      >
+        <span class="ch-clock-dot" aria-hidden="true"></span>
+        <span>{{ topClockText() }}</span>
+      </div>
+    }
+  </div>
+
+  <div class="ch-frame">
+    <div class="ch-grid" role="grid" aria-label="Shaxmat taxtasi">
+      @for (row of rowOrder(); track row; let rowIdx = $index) {
+        @for (col of colOrder(); track col; let colIdx = $index) {
+          <button
+            type="button"
+            class="ch-sq"
+            [class.ch-sq-light]="!isDarkSquare(row, col)"
+            [class.ch-sq-dark]="isDarkSquare(row, col)"
+            [class.ch-sq-last]="isLastMoveSquare(row, col) && !isSelected(row, col)"
+            [class.ch-sq-selected]="isSelected(row, col)"
+            [attr.aria-label]="squareAriaLabel(row, col)"
+            (click)="onSquareTap(row, col)"
+          >
+            @if (colIdx === 0) {
+              <span class="ch-coord ch-coord-rank" [class.ch-coord-on-dark]="isDarkSquare(row, col)">
+                {{ 8 - row }}
+              </span>
+            }
+            @if (rowIdx === 7) {
+              <span class="ch-coord ch-coord-file" [class.ch-coord-on-dark]="isDarkSquare(row, col)">
+                {{ fileLabel(col) }}
+              </span>
+            }
+
+            @if (isKingInCheck(row, col)) {
+              <span class="ch-check-glow" aria-hidden="true"></span>
+            }
+
+            @if (isLegalTarget(row, col) && !pieceAt(row, col)) {
+              <span class="ch-legal-dot" aria-hidden="true"></span>
+            }
+
+            @if (isLegalTarget(row, col) && pieceAt(row, col)) {
+              <span class="ch-capture-ring" aria-hidden="true"></span>
+            }
+
+            @if (pieceAt(row, col); as piece) {
+              <span class="ch-piece-wrap" [class.ch-piece-selected]="isSelected(row, col)">
+                <app-chess-piece [piece]="piece" />
+              </span>
+            }
+          </button>
+        }
+      }
+    </div>
+  </div>
+
+  <div class="ch-captured-strip" [attr.aria-label]="'Siz yutgan donalar'">
+    <div class="ch-cap-pieces">
+      @for (code of bottomCapturedPieces(); track $index) {
+        <span class="ch-cap-icon">
+          <app-chess-piece [piece]="code" [size]="18" />
+        </span>
+      }
+      @if (bottomCapturedPieces().length === 0) {
+        <span class="ch-cap-empty">Yutilgan donalar yo‘q</span>
+      }
+      @if (bottomAdvantage() > 0) {
+        <span class="ch-adv-badge ch-adv-hero num">+{{ bottomAdvantage() }}</span>
+      }
+    </div>
+
+    @if (hasClocks()) {
+      <div
+        class="ch-clock num"
+        [class.ch-clock-active]="bottomClockActive()"
+        [class.ch-clock-urgent]="bottomClockActive() && bottomClockUrgent()"
+        [class.ch-clock-white]="!topIsWhite()"
+        [class.ch-clock-black]="topIsWhite()"
+      >
+        <span class="ch-clock-dot" aria-hidden="true"></span>
+        <span>{{ bottomClockText() }}</span>
+      </div>
+    }
+  </div>
+</div>
+
+<app-bottom-sheet
+  [open]="!!pendingPromotion()"
+  title="Piyoda almashtirish"
+  subtitle="Piyodani aylantirish uchun donani tanlang"
+  (closed)="pendingPromotion.set(null)"
+>
+  @if (pendingPromotion(); as pending) {
+    <div class="promo-grid">
+      @for (opt of promotionOptions; track opt.code) {
+        <button
+          type="button"
+          class="promo-card"
+          (click)="confirmPromotion(pending.from, pending.to, opt.code)"
+        >
+          <span class="promo-piece">
+            <app-chess-piece [piece]="promotionPieceCode(opt.code)" [size]="42" />
+          </span>
+          <span class="promo-label">{{ opt.label }}</span>
+        </button>
+      }
+    </div>
+  }
+
+  <div sheet-footer>
+    <button type="button" class="btn btn-secondary promo-cancel" (click)="pendingPromotion.set(null)">
+      Bekor qilish
+    </button>
+  </div>
+</app-bottom-sheet>

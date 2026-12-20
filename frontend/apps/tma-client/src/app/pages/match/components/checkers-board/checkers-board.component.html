@@ -1,0 +1,117 @@
+<div class="ck-wrap">
+  <div class="ck-meta-bar">
+    <span class="ck-role-pill">
+      <span class="ck-mini-dot" [class.ck-dot-ivory]="myColor() === 'white'" [class.ck-dot-obsidian]="myColor() === 'black'"></span>
+      <span>{{ roleLabel() }}</span>
+    </span>
+
+    @if (isMyTurn() && chainActive()) {
+      <span class="pill pill-gold">Davom ettiring!</span>
+    } @else if (isMyTurn() && state().must_capture) {
+      <span class="pill pill-gold">Majburiy urish!</span>
+    }
+
+    <span class="ck-move-pill num">Yurish: {{ state().move_count }}</span>
+  </div>
+
+  <div class="ck-captured-strip" [attr.aria-label]="'Raqibdan olingan donalar: ' + topCaptured().count">
+    <div class="ck-captured-row">
+      @for (idx of topCaptured().items; track idx) {
+        <span class="ck-cap-disc" [class.ck-cap-ivory]="topCaptured().isWhite" [class.ck-cap-obsidian]="!topCaptured().isWhite"></span>
+      }
+      @if (topCaptured().count === 0) {
+        <span class="ck-cap-empty">Olingan donalar yo‘q</span>
+      }
+    </div>
+    @if (topAdvantage() > 0) {
+      <span class="ck-adv-badge num">+{{ topAdvantage() }}</span>
+    }
+  </div>
+
+  <div class="ck-frame">
+    <div class="ck-grid" role="grid" aria-label="Shashka taxtasi">
+      @for (r of rowOrder(); track r; let rowIdx = $index) {
+        @for (c of colOrder(); track c; let colIdx = $index) {
+          <button
+            type="button"
+            class="ck-sq"
+            [class.ck-sq-light]="!isDarkSquare(r, c)"
+            [class.ck-sq-dark]="isDarkSquare(r, c)"
+            [class.ck-sq-selected]="isSelected(r, c)"
+            [class.ck-sq-last]="isLastMoveSquare(r, c) && !isSelected(r, c)"
+            [class.ck-sq-chain]="isChainSource(r, c)"
+            [class.ck-sq-target]="isHintSquare(r, c)"
+            [attr.aria-label]="squareAriaLabel(r, c)"
+            (click)="onSquareTap(r, c)"
+          >
+            @if (colIdx === 0) {
+              <span class="ck-coord ck-coord-rank" [class.ck-coord-on-dark]="isDarkSquare(r, c)">
+                {{ 8 - r }}
+              </span>
+            }
+            @if (rowIdx === 7) {
+              <span class="ck-coord ck-coord-file" [class.ck-coord-on-dark]="isDarkSquare(r, c)">
+                {{ fileLabel(c) }}
+              </span>
+            }
+
+            @if (isJumpTargetPathSquare(r, c)) {
+              <span class="ck-captured-mark" aria-hidden="true"></span>
+            }
+
+            @if (isHintSquare(r, c) && pieceAt(r, c) === 0) {
+              <span class="ck-dest-dot" [class.ck-dest-capture]="isCaptureDestination(r, c)"></span>
+            }
+
+            @if (pieceAt(r, c) !== 0) {
+              <span
+                class="ck-piece"
+                [class.ck-piece-ivory]="pieceAt(r, c) > 0"
+                [class.ck-piece-obsidian]="pieceAt(r, c) < 0"
+                [class.ck-piece-selected]="isSelected(r, c)"
+                [class.ck-piece-mandatory]="isMandatorySource(r, c) && !isSelected(r, c)"
+                [class.ck-piece-chain]="isChainSource(r, c)"
+              >
+                <span class="ck-piece-inner">
+                  @if (isKing(pieceAt(r, c))) {
+                    <svg class="ck-crown" viewBox="0 0 24 24" aria-hidden="true">
+                      <defs>
+                        <linearGradient [id]="crownGradId" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color="#FEF08A" />
+                          <stop offset="52%" stop-color="#EAB308" />
+                          <stop offset="100%" stop-color="#A16207" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        [attr.fill]="'url(#' + crownGradId + ')'"
+                        stroke="#78350F"
+                        stroke-width="0.9"
+                        stroke-linejoin="round"
+                        d="M3.5 17.5h17l-1.4-9.5-4.3 3.7L12 5l-2.8 6.7L4.9 8l-1.4 9.5Z"
+                      />
+                      <rect x="4" y="18.2" width="16" height="2" rx="1" [attr.fill]="'url(#' + crownGradId + ')'" stroke="#78350F" stroke-width="0.7" />
+                    </svg>
+                  }
+                </span>
+              </span>
+            }
+          </button>
+        }
+      }
+    </div>
+  </div>
+
+  <div class="ck-captured-strip" [attr.aria-label]="'Sizdan olingan donalar: ' + bottomCaptured().count">
+    <div class="ck-captured-row">
+      @for (idx of bottomCaptured().items; track idx) {
+        <span class="ck-cap-disc" [class.ck-cap-ivory]="bottomCaptured().isWhite" [class.ck-cap-obsidian]="!bottomCaptured().isWhite"></span>
+      }
+      @if (bottomCaptured().count === 0) {
+        <span class="ck-cap-empty">Yo‘qotishlar yo‘q</span>
+      }
+    </div>
+    @if (bottomAdvantage() > 0) {
+      <span class="ck-adv-badge ck-adv-badge-opp num">+{{ bottomAdvantage() }}</span>
+    }
+  </div>
+</div>

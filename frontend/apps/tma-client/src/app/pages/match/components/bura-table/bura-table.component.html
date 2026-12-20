@@ -1,0 +1,198 @@
+<div class="bura-wrap">
+  <div class="felt-rail bura-rail">
+    <div class="felt-surface bura-felt">
+      <div class="bura-inlay"></div>
+
+      <div class="bura-top-zone">
+        <div class="opp-fan" [attr.aria-label]="'Raqib kartalari: ' + state().opponent_card_count">
+          @if (opponentFan().length > 0) {
+            @for (item of opponentFan(); track item.idx) {
+              <div
+                class="opp-fan-card"
+                [style.margin-left.px]="item.idx === 0 ? 0 : -14"
+                [style.transform]="'translateY(' + item.drop + 'px)'"
+              >
+                <app-playing-card [faceDown]="true" size="sm" [tilt]="item.tilt" />
+              </div>
+            }
+          } @else {
+            <span class="empty-hand-pill">Raqib qo‘li bo‘sh</span>
+          }
+        </div>
+
+        <div class="trick-stack-pill num" [attr.aria-label]="'O‘ynalgan qo‘llar: ' + state().tricks_played">
+          <svg class="trick-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="9" height="12" rx="1.6" stroke="currentColor" stroke-width="1.5" />
+            <rect x="6" y="3" width="9" height="12" rx="1.6" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.5" />
+            <rect x="9.5" y="1.5" width="8" height="11" rx="1.6" fill="var(--bg-elevated)" stroke="currentColor" stroke-width="1.5" opacity="0.65" />
+          </svg>
+          <span>{{ state().tricks_played }}</span>
+        </div>
+      </div>
+
+      <div class="bura-mid-zone">
+        <div class="deck-cluster">
+          <div class="deck-stage">
+            @if (state().deck_count >= 1) {
+              <div class="trump-peek" [class.trump-peek-side]="state().deck_count >= 2" [class.trump-peek-solo]="state().deck_count === 1">
+                <app-playing-card [code]="state().trump_card" size="sm" />
+              </div>
+            }
+
+            @if (state().deck_count >= 2) {
+              <div class="deck-pile">
+                @for (layer of deckLayers(); track layer) {
+                  <div
+                    class="deck-layer"
+                    [style.transform]="'translate(' + (-layer * 2) + 'px, ' + (-layer * 2) + 'px)'"
+                  >
+                    <app-playing-card [faceDown]="true" size="sm" />
+                  </div>
+                }
+              </div>
+            }
+
+            @if (state().deck_count === 0) {
+              <div class="deck-empty">
+                <app-suit-icon [suit]="state().trump_suit" [size]="20" />
+              </div>
+            }
+
+            <span class="deck-count-badge num">{{ state().deck_count }}</span>
+          </div>
+
+          <div class="kozir-badge" [class.kozir-red]="isTrumpRed()">
+            <span class="kozir-label">Kozir</span>
+            <app-suit-icon [suit]="state().trump_suit" [size]="14" />
+            <span class="kozir-name">{{ trumpSuitName() }}</span>
+          </div>
+        </div>
+
+        <div class="center-arena">
+          <span class="phase-chip" [class.phase-chip-defend]="state().phase === 'defend'">
+            {{ phaseLabel() }}
+          </span>
+
+          @if (attackFan().length > 0) {
+            <div class="attack-row">
+              @for (item of attackFan(); track item.code) {
+                <div
+                  class="attack-card-wrap"
+                  [style.margin-left.px]="item.idx === 0 ? 0 : -12"
+                  [style.transform]="'translateY(' + item.drop + 'px)'"
+                >
+                  <app-playing-card [code]="item.code" size="md" [tilt]="item.tilt" />
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="arena-slot">
+              <span class="arena-slot-text">Stol bo‘sh</span>
+            </div>
+          }
+        </div>
+      </div>
+
+      <div class="bura-bottom-zone">
+        @if (!isSpectator()) {
+          <div class="score-strip">
+            <span class="score-pill num" [class.score-pill-ready]="state().own_points >= 31">
+              Sizning ochko: <strong>{{ state().own_points }}</strong>/31
+            </span>
+            @if (handPointSum() > 0) {
+              <span class="hand-sum-pill num">Qo‘lda: +{{ handPointSum() }}</span>
+            }
+          </div>
+
+          @if (state().can_declare_bura && isMyTurn()) {
+            <div class="bura-ready-banner">Bura tayyor — 3 ta kozir!</div>
+          }
+
+          <div class="hero-fan" [attr.aria-label]="'Sizning kartalaringiz: ' + handFan().length">
+            @for (item of handFan(); track item.code) {
+              <div
+                class="hero-fan-card"
+                [style.margin-left.px]="item.idx === 0 ? 0 : -8"
+                [style.transform]="'translateY(' + item.drop + 'px)'"
+              >
+                <app-playing-card
+                  [code]="item.code"
+                  size="lg"
+                  [tilt]="item.tilt"
+                  [interactive]="isMyTurn()"
+                  [selected]="isSelected(item.code)"
+                  [highlighted]="state().can_declare_bura && isMyTurn() && !isSelected(item.code)"
+                  (cardClick)="toggleCard($event)"
+                />
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+
+  @if (hint() && !isSpectator()) {
+    <div class="bura-hint" role="alert">{{ hint() }}</div>
+  }
+
+  @if (!isSpectator()) {
+  <div class="bura-dock">
+    @if (isMyTurn() && state().phase === 'attack') {
+      <div class="action-grid">
+        <button
+          type="button"
+          class="btn btn-primary dock-btn"
+          [disabled]="selectedCards().length === 0"
+          (click)="playAttack()"
+        >
+          {{ selectedCards().length > 0 ? 'Yurish (' + selectedCards().length + ')' : 'Yurish' }}
+        </button>
+
+        @if (state().can_declare_bura) {
+          <button
+            type="button"
+            class="btn dock-btn btn-bura-gold"
+            (click)="declareWin()"
+          >
+            Bura!
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="btn dock-btn"
+            [class.btn-declare-ready]="state().own_points >= 31"
+            [class.btn-declare-muted]="state().own_points < 31"
+            (click)="onDeclare31Click()"
+          >
+            {{ confirmingDeclare31() ? 'Tasdiqlash (< 31)' : '31 e’lon qilish' }}
+          </button>
+        }
+      </div>
+    } @else if (isMyTurn() && state().phase === 'defend') {
+      <div class="action-grid">
+        <button
+          type="button"
+          class="btn btn-primary dock-btn"
+          [disabled]="selectedCards().length !== state().attack_cards.length"
+          (click)="playDefend(true)"
+        >
+          Urish va olish
+        </button>
+        <button
+          type="button"
+          class="btn btn-danger dock-btn"
+          [disabled]="selectedCards().length !== state().attack_cards.length"
+          (click)="playDefend(false)"
+        >
+          Tashlash
+        </button>
+      </div>
+    } @else {
+      <div class="wait-bar">
+        {{ state().finished ? 'O‘yin yakunlandi' : 'Raqib yurishini kuting...' }}
+      </div>
+    }
+  </div>
+  }
+</div>

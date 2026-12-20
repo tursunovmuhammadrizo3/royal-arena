@@ -1,0 +1,33 @@
+{
+  "name": "pvp-platform-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start:tma": "ng serve tma-client --port 4200",
+    "start:admin": "ng serve admin-panel --port 4201",
+    "build:tma": "ng build tma-client --configuration production",
+    "build:admin": "ng build admin-panel --configuration production"
+  },
+  "dependencies": {
+    "@angular/common": "^22.3.4",
+    "@angular/compiler": "^22.3.4",
+    "@angular/core": "^22.3.4",
+    "@angular/forms": "^22.3.4",
+    "@angular/platform-browser": "^22.3.4",
+    "@angular/router": "^22.3.4",
+    "@ton/core": "^0.63.1",
+    "@tonconnect/ui": "^6.2.1",
+    "rxjs": "~7.8.2",
+    "tslib": "^2.8.1",
+    "zone.js": "~0.16.4"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.4",
+    "@tailwindcss/postcss": "^4.3.5",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3"
+  }
+}

@@ -1,0 +1,623 @@
+<section class="gl-page">
+  <header class="gl-header">
+    <div class="gl-header-top">
+      <a routerLink="/lobby" class="back-btn" [attr.aria-label]="'common.back' | t">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </a>
+
+      <div class="gl-emblem-wrap">
+        <span class="gl-emblem" [class]="'gl-emblem gl-emblem-' + gameCode()" aria-hidden="true">
+          <app-game-icon [game]="gameCode()" [size]="20" />
+        </span>
+        <div class="gl-title-meta">
+          <h1 class="gl-title">{{ gameTitle() }}</h1>
+          <span class="gl-live-sub num">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span>{{ liveSummaryLabel() }}</span>
+          </span>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="btn btn-primary btn-sm gl-primary-btn"
+        (click)="onPrimaryAction()"
+      >
+        {{ isPoker() ? ('gamelobby.enter_table' | t) : ('lobby.create_table' | t) }}
+      </button>
+    </div>
+
+    @if (!isPoker()) {
+      <div class="gl-quick-row">
+        <button type="button" class="quick-pill" (click)="openPrivateSheet()">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M19 8v6M22 11h-6" />
+          </svg>
+          <span>{{ 'lobby.play_friend' | t }}</span>
+        </button>
+
+        <a [routerLink]="['/practice', gameCode()]" class="quick-pill quick-pill-secondary">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <polygon points="6 4 20 12 6 20 6 4" />
+          </svg>
+          <span>{{ 'lobby.free_practice' | t }}</span>
+        </a>
+      </div>
+    }
+  </header>
+
+  <div class="subtabs" role="tablist">
+    <button
+      type="button"
+      class="subtab-btn"
+      [class.subtab-active]="activeTab() === 'open'"
+      (click)="setTab('open')"
+    >
+      {{ 'gamelobby.open_tab' | t }}
+    </button>
+    <button
+      type="button"
+      class="subtab-btn"
+      [class.subtab-active]="activeTab() === 'live'"
+      (click)="setTab('live')"
+    >
+      <span>{{ 'gamelobby.live_tab' | t }}</span>
+      @if (liveMatches().length > 0) {
+        <span class="subtab-count num">{{ liveMatches().length }}</span>
+      }
+    </button>
+    <button
+      type="button"
+      class="subtab-btn"
+      [class.subtab-active]="activeTab() === 'history'"
+      (click)="setTab('history')"
+    >
+      {{ 'gamelobby.history_tab' | t }}
+    </button>
+  </div>
+
+  @if (activeTab() === 'open') {
+    @if (isPoker()) {
+      <div class="filter-row" role="group">
+        <button type="button" class="filter-chip" [class.filter-active]="pokerFilter() === 'all'" (click)="setPokerFilter('all')">
+          {{ 'lobby.filter_all' | t }}
+        </button>
+        <button type="button" class="filter-chip" [class.filter-active]="pokerFilter() === '5'" (click)="setPokerFilter('5')">
+          5-Max
+        </button>
+        <button type="button" class="filter-chip" [class.filter-active]="pokerFilter() === '9'" (click)="setPokerFilter('9')">
+          9-Max
+        </button>
+        <button type="button" class="filter-chip" [class.filter-active]="pokerFilter() === 'open'" (click)="setPokerFilter('open')">
+          {{ 'lobby.filter_open' | t }}
+        </button>
+      </div>
+
+      @if (loadingOpen() && pokerTables().length === 0) {
+        <app-skeleton variant="poker-card" [count]="3" />
+      } @else if (filteredPokerTables().length === 0) {
+        <div class="card empty-box">
+          <p class="empty-copy">{{ 'lobby.poker_empty' | t }}</p>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="setPokerFilter('all')">
+            {{ 'lobby.show_all' | t }}
+          </button>
+        </div>
+      } @else {
+        <div class="items-stack">
+          @for (table of filteredPokerTables(); track table.id) {
+            <article class="card poker-card">
+              <div class="poker-top">
+                <div class="poker-title-row">
+                  <h2 class="poker-name">{{ table.name }}</h2>
+                  <span class="pill pill-ton num">{{ table.max_seats }}-Max</span>
+                </div>
+                <span class="pill pill-emerald">{{ 'lobby.fair_badge' | t }}</span>
+              </div>
+
+              <div class="poker-metrics">
+                <div class="metric-cell">
+                  <span class="metric-lbl">{{ 'lobby.blinds' | t }}</span>
+                  <span class="metric-val num">{{ table.small_blind | ton }} / {{ table.big_blind | ton }} TON</span>
+                </div>
+                <div class="metric-cell">
+                  <span class="metric-lbl">{{ 'lobby.buy_in' | t }}</span>
+                  <span class="metric-val num">{{ table.min_buy_in | ton }} – {{ table.max_buy_in | ton }} TON</span>
+                </div>
+              </div>
+
+              <div class="poker-foot">
+                <div class="seat-wrap">
+                  <div class="seat-dots" aria-hidden="true">
+                    @for (dot of seatDots(table.max_seats); track dot) {
+                      <span class="seat-dot" [class.seat-dot-on]="dot < table.occupied_seats"></span>
+                    }
+                  </div>
+                  <span class="seat-ratio num">{{ table.occupied_seats }}/{{ table.max_seats }}</span>
+                </div>
+
+                <a
+                  [routerLink]="['/poker', table.id]"
+                  [queryParams]="table.occupied_seats >= table.max_seats ? { spectate: '1' } : null"
+                  class="btn btn-sm"
+                  [class.btn-primary]="table.occupied_seats < table.max_seats"
+                  [class.btn-secondary]="table.occupied_seats >= table.max_seats"
+                >
+                  {{ table.occupied_seats < table.max_seats ? ('common.enter' | t) : ('common.watch' | t) }}
+                </a>
+              </div>
+            </article>
+          }
+        </div>
+      }
+    } @else {
+      @if (isChess()) {
+        <div class="filter-row" role="group">
+          <button type="button" class="filter-chip" [class.filter-active]="chessTimeFilter() === 'all'" (click)="setChessTimeFilter('all')">
+            {{ 'lobby.filter_all' | t }}
+          </button>
+          @for (tc of timeControls; track tc.sec) {
+            <button
+              type="button"
+              class="filter-chip"
+              [class.filter-active]="chessTimeFilter() === tc.filter"
+              (click)="setChessTimeFilter(tc.filter)"
+            >
+              @if (tc.kind === 'bolt') {
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+              } @else if (tc.kind === 'flame') {
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M12 2c.6 3.6 3 5.7 5 8 1.7 2 2.5 4.2 2.5 6.2a7.5 7.5 0 1 1-15 0c0-2.5 1.3-4.8 3.2-6.5.2 1.7 1 2.9 2.3 3.4C9.5 9.8 10.4 6 12 2Z" /></svg>
+              } @else {
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+              }
+              <span>{{ tc.labelKey | t }}</span>
+            </button>
+          }
+        </div>
+      } @else {
+        <div class="filter-row" role="group">
+          <button type="button" class="filter-chip" [class.filter-active]="stakeFilter() === 'all'" (click)="setStakeFilter('all')">
+            {{ 'gamelobby.stake_all' | t }}
+          </button>
+          <button type="button" class="filter-chip" [class.filter-active]="stakeFilter() === 'low'" (click)="setStakeFilter('low')">
+            {{ 'gamelobby.stake_low' | t }}
+          </button>
+          <button type="button" class="filter-chip" [class.filter-active]="stakeFilter() === 'mid'" (click)="setStakeFilter('mid')">
+            {{ 'gamelobby.stake_mid' | t }}
+          </button>
+          <button type="button" class="filter-chip" [class.filter-active]="stakeFilter() === 'high'" (click)="setStakeFilter('high')">
+            {{ 'gamelobby.stake_high' | t }}
+          </button>
+        </div>
+      }
+
+      @if (loadingOpen() && duelTables().length === 0) {
+        <app-skeleton variant="duel-row" [count]="3" />
+      } @else if (filteredDuelTables().length === 0) {
+        <div class="card empty-box">
+          <p class="empty-copy">{{ 'lobby.duel_empty' | t: { game: gameTitle() } }}</p>
+          <button type="button" class="btn btn-primary btn-sm" (click)="onPrimaryAction()">
+            {{ 'lobby.create_table' | t }}
+          </button>
+        </div>
+      } @else {
+        <div class="items-stack">
+          @for (table of filteredDuelTables(); track table.id) {
+            <article class="card duel-card">
+              <div class="duel-left">
+                <app-user-avatar
+                  [userId]="table.creator_id"
+                  [name]="table.creator_username || ('ID ' + table.creator_id)"
+                  [elo]="table.creator_elo"
+                  [size]="42"
+                />
+                <div class="duel-meta">
+                  <div class="duel-host-row">
+                    <span class="duel-host">
+                      {{ table.creator_username ? '@' + handleClean(table.creator_username) : ('ID ' + table.creator_id) }}
+                    </span>
+                    @if (table.creator_elo) {
+                      <span class="elo-chip num">ELO {{ table.creator_elo }}</span>
+                    }
+                    @if (table.creator_id === myUserId()) {
+                      <span class="pill pill-gold">{{ 'lobby.yours' | t }}</span>
+                    }
+                  </div>
+
+                  <div class="duel-money-row">
+                    @if (isChess()) {
+                      <span class="time-badge num" [class]="'time-badge time-' + formatTimeBadge(table.time_control_sec).kind">
+                        @if (formatTimeBadge(table.time_control_sec).kind === 'bolt') {
+                          <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+                        } @else if (formatTimeBadge(table.time_control_sec).kind === 'flame') {
+                          <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M12 2c.6 3.6 3 5.7 5 8 1.7 2 2.5 4.2 2.5 6.2a7.5 7.5 0 1 1-15 0c0-2.5 1.3-4.8 3.2-6.5.2 1.7 1 2.9 2.3 3.4C9.5 9.8 10.4 6 12 2Z" /></svg>
+                        } @else {
+                          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+                        }
+                        <span>{{ formatTimeBadge(table.time_control_sec).label }}</span>
+                      </span>
+                    }
+                    <span class="money-sub num">{{ 'common.stake' | t }}: {{ table.stake_amount | ton }} TON</span>
+                    <span class="money-win num">{{ 'common.payout' | t }}: {{ duelPayoutText(table) }} TON</span>
+                  </div>
+                </div>
+              </div>
+
+              @if (table.creator_id === myUserId()) {
+                <button type="button" class="btn btn-danger btn-sm" [disabled]="submitting()" (click)="cancelTable(table.id)">
+                  {{ 'common.cancel' | t }}
+                </button>
+              } @else {
+                <button type="button" class="btn btn-primary btn-sm" [disabled]="submitting()" (click)="joinTable(table.id)">
+                  {{ 'common.join' | t }}
+                </button>
+              }
+            </article>
+          }
+        </div>
+      }
+    }
+  } @else if (activeTab() === 'live') {
+    @if (loadingLive() && liveMatches().length === 0) {
+      <app-skeleton variant="poker-card" [count]="3" />
+    } @else if (liveMatches().length === 0) {
+      <div class="card empty-box">
+        <p class="empty-copy">{{ 'gamelobby.live_empty' | t: { game: gameTitle() } }}</p>
+      </div>
+    } @else {
+      <div class="items-stack">
+        @for (item of liveMatches(); track item.match_id) {
+          <article class="card live-card">
+            <div class="live-head">
+              @if (item.game_code === 'poker') {
+                <div class="live-poker-head">
+                  <span class="live-title">{{ item.name || ('Poker #' + item.match_id) }}</span>
+                  <span class="pill pill-ton num">{{ item.occupied_seats ?? item.players.length }}/{{ item.max_seats ?? 5 }}</span>
+                </div>
+              } @else {
+                <div class="vs-row">
+                  <div class="vs-player">
+                    <app-user-avatar
+                      [userId]="item.players[0]?.user_id"
+                      [name]="item.players[0]?.display_name || item.players[0]?.username || 'A'"
+                      [elo]="item.players[0]?.elo_rating"
+                      [size]="34"
+                    />
+                    <span class="vs-name">{{ item.players[0]?.username ? '@' + handleClean(item.players[0]?.username) : (item.players[0]?.display_name || 'A') }}</span>
+                  </div>
+                  <span class="vs-tag">VS</span>
+                  <div class="vs-player">
+                    <app-user-avatar
+                      [userId]="item.players[1]?.user_id"
+                      [name]="item.players[1]?.display_name || item.players[1]?.username || 'B'"
+                      [elo]="item.players[1]?.elo_rating"
+                      [size]="34"
+                    />
+                    <span class="vs-name">{{ item.players[1]?.username ? '@' + handleClean(item.players[1]?.username) : (item.players[1]?.display_name || 'B') }}</span>
+                  </div>
+                </div>
+              }
+
+              <span class="spec-badge num">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span>{{ item.spectator_count }}</span>
+              </span>
+            </div>
+
+            <div class="live-foot">
+              <div class="live-stats">
+                <span class="live-pot num">
+                  {{ 'common.pot' | t }}: <strong>{{ item.pot_amount | ton }} TON</strong>
+                </span>
+                @if (item.game_code === 'poker' && item.hand_number) {
+                  <span class="pill pill-muted num">{{ 'gamelobby.hand_num' | t: { num: item.hand_number } }}</span>
+                } @else if (item.game_code === 'chess') {
+                  <span class="pill pill-gold num">
+                    {{ formatLiveClockMs(item.white_time_ms, item.time_control_sec || 300) }} · {{ formatLiveClockMs(item.black_time_ms, item.time_control_sec || 300) }}
+                  </span>
+                }
+              </div>
+
+              <button type="button" class="btn btn-ton btn-sm" (click)="spectateLive(item)">
+                {{ 'common.watch' | t }}
+              </button>
+            </div>
+          </article>
+        }
+      </div>
+    }
+  } @else {
+    <div class="scope-toggle" role="tablist">
+      <button type="button" class="scope-btn" [class.scope-active]="historyScope() === 'all'" (click)="setHistoryScope('all')">
+        {{ 'gamelobby.history_all' | t }}
+      </button>
+      <button type="button" class="scope-btn" [class.scope-active]="historyScope() === 'mine'" (click)="setHistoryScope('mine')">
+        {{ 'gamelobby.history_mine' | t }}
+      </button>
+    </div>
+
+    @if (loadingHistory() && historyItems().length === 0) {
+      <app-skeleton variant="tx-row" [count]="4" />
+    } @else if (historyItems().length === 0) {
+      <div class="card empty-box">
+        <p class="empty-copy">{{ 'gamelobby.history_empty' | t }}</p>
+      </div>
+    } @else {
+      <div class="card history-list">
+        @for (item of historyItems(); track item.match_id) {
+          <article class="hist-row">
+            <div class="hist-top">
+              <div class="hist-info">
+                <span class="hist-winner">
+                  @if (item.is_draw) {
+                    {{ 'gamelobby.draw' | t }}
+                  } @else if (item.winner_username) {
+                    &#64;{{ handleClean(item.winner_username) }}
+                  } @else {
+                    {{ 'gamelobby.winner' | t }}
+                  }
+                </span>
+                <span class="hist-time num">{{ item.finished_at | date: 'dd.MM HH:mm' }}</span>
+              </div>
+              <span class="hist-amt num">+{{ item.net_payout | ton }} TON</span>
+            </div>
+
+            <div class="hist-actions">
+              <button
+                type="button"
+                class="meta-chip num"
+                (click)="copyValue('' + item.match_id, 'profile.match_id_copied', 'hm_' + item.match_id)"
+              >
+                <span>ID #{{ item.match_id }}</span>
+                @if (copiedKey() === 'hm_' + item.match_id) {
+                  <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="m5 12 4 4L19 6" /></svg>
+                } @else {
+                  <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                }
+              </button>
+
+              <button type="button" class="fair-chip" (click)="fairPlayItem.set(item)">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 12 2 2 4-4" /></svg>
+                <span>{{ 'profile.fair_play' | t }}</span>
+              </button>
+            </div>
+          </article>
+        }
+      </div>
+    }
+  }
+</section>
+
+<app-bottom-sheet
+  [open]="createSheetOpen()"
+  [title]="'lobby.create_sheet_title' | t"
+  [subtitle]="gameTitle()"
+  (closed)="createSheetOpen.set(false)"
+>
+  <div class="sheet-stack">
+    @if (isChess()) {
+      <div class="sheet-field">
+        <span class="sheet-label">{{ 'gamelobby.time_control' | t }}</span>
+        <div class="chip-grid-3">
+          @for (tc of timeControls; track tc.sec) {
+            <button
+              type="button"
+              class="stake-chip"
+              [class.stake-chip-active]="createTimeSec() === tc.sec"
+              (click)="createTimeSec.set(tc.sec)"
+            >
+              {{ tc.labelKey | t }}
+            </button>
+          }
+        </div>
+      </div>
+    }
+
+    <div class="sheet-field">
+      <span class="sheet-label">{{ 'lobby.stake_ton' | t }}</span>
+      <div class="chip-grid-3">
+        @for (stake of createStakes; track stake) {
+          <button
+            type="button"
+            class="stake-chip num"
+            [class.stake-chip-active]="createStake() === stake"
+            (click)="createStake.set(stake)"
+          >
+            {{ stake }}
+          </button>
+        }
+      </div>
+      <input
+        type="text"
+        inputmode="decimal"
+        [ngModel]="createStake()"
+        (ngModelChange)="createStake.set($event)"
+        [placeholder]="'lobby.stake_placeholder' | t"
+        class="input num"
+      />
+    </div>
+
+    @if (createPreview(); as preview) {
+      <div class="preview-box">
+        <div class="preview-row">
+          <span>{{ 'lobby.your_stake' | t }}</span>
+          <strong class="num">{{ preview.stake }} TON</strong>
+        </div>
+        <div class="preview-row">
+          <span>{{ 'lobby.bank_2x' | t }}</span>
+          <strong class="num">{{ preview.pot }} TON</strong>
+        </div>
+        <div class="preview-divider"></div>
+        <div class="preview-row preview-total">
+          <span>{{ 'common.winner_payout' | t }}</span>
+          <strong class="num text-emerald">{{ preview.netPayout }} TON</strong>
+        </div>
+      </div>
+    }
+
+    @if (isInsufficient(createStake())) {
+      <p class="warn-note">
+        {{ 'lobby.insufficient_bal' | t }} <strong class="num">{{ session.balanceText() | ton }} TON</strong>
+      </p>
+    }
+  </div>
+
+  <div sheet-footer>
+    <button
+      type="button"
+      class="btn btn-primary full-btn"
+      [disabled]="submitting() || !createPreview()"
+      (click)="submitCreateTable()"
+    >
+      {{ submitting() ? ('lobby.creating' | t) : ('lobby.create_btn' | t) }}
+    </button>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="privateSheetOpen()"
+  [title]="'lobby.private_title' | t"
+  [subtitle]="'lobby.private_sub' | t"
+  (closed)="privateSheetOpen.set(false)"
+>
+  <div class="sheet-stack">
+    @if (createdPrivateCode()) {
+      <div class="invite-card">
+        <span class="pill pill-emerald">{{ 'lobby.room_ready' | t }}</span>
+        <p class="invite-label">
+          {{ 'lobby.invite_code_label' | t: { game: gameTitle(), amount: (privateStakeDisplay() | ton) } }}
+        </p>
+        <div class="invite-code num">{{ createdPrivateCode() }}</div>
+        <div class="invite-actions">
+          <button type="button" class="btn btn-secondary" (click)="copyInviteLink()">
+            {{ 'common.copy' | t }}
+          </button>
+          <button type="button" class="btn btn-ton" (click)="shareInviteLink()">
+            {{ 'common.share_tg' | t }}
+          </button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" (click)="createdPrivateCode.set('')">
+          {{ 'lobby.new_room' | t }}
+        </button>
+      </div>
+    } @else {
+      @if (isChess()) {
+        <div class="sheet-field">
+          <span class="sheet-label">{{ 'gamelobby.time_control' | t }}</span>
+          <div class="chip-grid-3">
+            @for (tc of timeControls; track tc.sec) {
+              <button
+                type="button"
+                class="stake-chip"
+                [class.stake-chip-active]="privateTimeSec() === tc.sec"
+                (click)="privateTimeSec.set(tc.sec)"
+              >
+                {{ tc.labelKey | t }}
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      <div class="sheet-field">
+        <span class="sheet-label">{{ 'lobby.stake_ton' | t }}</span>
+        <div class="chip-grid-4">
+          @for (stake of quickStakes; track stake) {
+            <button
+              type="button"
+              class="stake-chip num"
+              [class.stake-chip-active]="privateStake() === stake"
+              (click)="privateStake.set(stake)"
+            >
+              {{ stake }}
+            </button>
+          }
+        </div>
+      </div>
+
+      @if (privatePreview(); as preview) {
+        <div class="preview-box">
+          <div class="preview-row preview-total">
+            <span>{{ 'common.payout' | t }}</span>
+            <strong class="num text-emerald">{{ preview.netPayout }} TON</strong>
+          </div>
+        </div>
+      }
+
+      <button
+        type="button"
+        class="btn btn-primary full-btn"
+        [disabled]="submitting() || !privatePreview()"
+        (click)="createPrivateRoom()"
+      >
+        {{ submitting() ? ('lobby.creating' | t) : ('lobby.create_private_btn' | t) }}
+      </button>
+    }
+
+    <div class="preview-divider"></div>
+
+    <div class="sheet-field">
+      <span class="sheet-label">{{ 'lobby.join_code_label' | t }}</span>
+      <div class="join-code-row">
+        <input
+          type="text"
+          [ngModel]="joinCodeInput()"
+          (ngModelChange)="joinCodeInput.set($event.toUpperCase())"
+          [placeholder]="'lobby.join_code_placeholder' | t"
+          class="input"
+        />
+        <button
+          type="button"
+          class="btn btn-ton"
+          [disabled]="submitting() || !joinCodeInput().trim()"
+          (click)="submitJoinCode()"
+        >
+          {{ 'common.enter' | t }}
+        </button>
+      </div>
+    </div>
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="fairPlayItem() !== null"
+  [title]="'profile.fair_title' | t"
+  [subtitle]="fairPlayItem() ? gameTitle() + ' · #' + fairPlayItem()!.match_id : ''"
+  (closed)="fairPlayItem.set(null)"
+>
+  @if (fairPlayItem(); as item) {
+    <div class="sheet-stack">
+      <div class="rng-box">
+        <div class="rng-head">
+          <span class="sheet-label">{{ 'profile.seed_hash' | t }}</span>
+          @if (item.rng_seed_hash) {
+            <button
+              type="button"
+              class="copy-inline-btn"
+              (click)="copyValue(item.rng_seed_hash, 'profile.rng_copied', 'rng_' + item.match_id)"
+            >
+              {{ copiedKey() === 'rng_' + item.match_id ? ('common.copied' | t) : ('common.copy' | t) }}
+            </button>
+          }
+        </div>
+        @if (item.rng_seed_hash) {
+          <code class="rng-hash">{{ item.rng_seed_hash }}</code>
+        } @else {
+          <p class="empty-copy">{{ 'profile.no_hash' | t }}</p>
+        }
+      </div>
+      <p class="warn-note">{{ 'profile.rng_explain' | t }}</p>
+    </div>
+  }
+  <div sheet-footer>
+    <button type="button" class="btn btn-secondary full-btn" (click)="fairPlayItem.set(null)">
+      {{ 'common.close' | t }}
+    </button>
+  </div>
+</app-bottom-sheet>

@@ -1,0 +1,78 @@
+.gl-page,.items-stack,.sheet-stack{display:flex;flex-direction:column;gap:12px}
+.gl-header,.gl-title-meta,.metric-cell,.duel-meta,.hist-info,.sheet-field,.live-card,.poker-card{display:flex;flex-direction:column;gap:4px}
+.gl-header{gap:10px}
+.live-card,.poker-card{padding:13px;gap:11px}
+.gl-header-top,.gl-emblem-wrap,.poker-top,.poker-foot,.live-head,.live-foot,.hist-top,.hist-actions,.rng-head,.preview-row,.poker-title-row,.seat-wrap,.duel-left,.duel-host-row,.duel-money-row,.live-poker-head,.live-stats,.vs-row{display:flex;align-items:center;gap:8px;min-width:0}
+.poker-top,.poker-foot,.live-head,.live-foot,.hist-top,.hist-actions,.rng-head,.preview-row{justify-content:space-between}
+.duel-money-row,.live-stats{flex-wrap:wrap;gap:6px}
+.back-btn{width:38px;height:38px;border-radius:12px;background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-surface);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;text-decoration:none}
+.gl-emblem-wrap,.duel-left,.vs-row{flex:1}
+.gl-emblem{width:40px;height:40px;border-radius:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.gl-emblem-poker{background:rgba(16,185,129,.2);color:#34D399}
+.gl-emblem-bura{background:rgba(244,63,94,.2);color:#FB7185}
+.gl-emblem-checkers{background:rgba(56,189,248,.2);color:#38BDF8}
+.gl-emblem-chess{background:rgba(245,183,0,.2);color:var(--accent-gold)}
+.gl-title{margin:0;font-size:18px;font-weight:900;letter-spacing:-.02em;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gl-live-sub,.spec-badge,.time-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700}
+.gl-live-sub{color:var(--text-secondary);gap:5px}
+.live-dot{width:6.5px;height:6.5px;border-radius:50%;background:var(--accent-emerald);animation:pulseLive 1.8s ease-in-out infinite}
+.gl-primary-btn,.elo-chip,.vs-tag,.spec-badge{flex-shrink:0;white-space:nowrap}
+.gl-quick-row,.scope-toggle,.invite-actions,.poker-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.quick-pill{height:38px;padding:0 12px;border:none;border-radius:var(--radius-md);background:var(--accent-ton-bg);color:#60A5FA;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;cursor:pointer}
+.quick-pill-secondary{background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-surface)}
+.subtabs,.scope-toggle{padding:4px;gap:4px;border-radius:var(--radius-md);background:var(--bg-inset);box-shadow:inset 0 2px 6px rgba(0,0,0,.36)}
+.subtabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.subtab-btn,.scope-btn{height:36px;padding:0 8px;border:none;border-radius:10px;background:transparent;color:var(--text-muted);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;white-space:nowrap}
+.subtab-active,.scope-active{background:var(--bg-elevated);color:var(--text-primary);box-shadow:0 2px 8px rgba(0,0,0,.36)}
+.subtab-count{padding:1px 6px;border-radius:var(--radius-pill);background:var(--accent-emerald-bg);color:var(--accent-emerald);font-size:10px;font-weight:800}
+.filter-row{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.filter-row::-webkit-scrollbar{display:none}
+.filter-chip{height:32px;padding:0 12px;border:none;border-radius:var(--radius-pill);background:var(--bg-surface);color:var(--text-secondary);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;cursor:pointer}
+.filter-active,.stake-chip-active{background:var(--accent-primary);color:var(--text-on-primary)}
+.empty-box{padding:28px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
+.empty-copy,.warn-note,.invite-label{margin:0;font-size:12px;color:var(--text-secondary);line-height:1.45}
+.poker-name,.live-title,.duel-host,.vs-name{margin:0;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.poker-name,.live-title{font-size:14.5px}
+.duel-host{font-size:13px}
+.vs-name{font-size:12px;font-weight:700;max-width:82px}
+.poker-metrics,.preview-box,.rng-box{padding:11px 12px;border-radius:var(--radius-md);background:var(--bg-inset)}
+.preview-box,.rng-box{display:flex;flex-direction:column;gap:8px}
+.metric-lbl,.hist-time{font-size:10.5px;font-weight:700;color:var(--text-muted)}
+.metric-val{font-size:12.5px;font-weight:800;color:var(--text-primary)}
+.seat-dots{display:inline-flex;align-items:center;gap:4px}
+.seat-dot{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.14)}
+.seat-dot-on{background:var(--accent-emerald);box-shadow:0 0 8px rgba(0,231,1,.6)}
+.seat-ratio,.money-sub,.live-pot{font-size:11.5px;font-weight:700;color:var(--text-secondary)}
+.live-pot strong{color:var(--accent-gold)}
+.duel-card{padding:12px 13px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.elo-chip{padding:2px 6px;border-radius:var(--radius-pill);background:var(--accent-gold-bg);color:var(--accent-gold);font-size:9.5px;font-weight:800}
+.time-badge{gap:3px;padding:2px 7px;border-radius:var(--radius-pill);font-size:10px;font-weight:800}
+.time-bolt{background:rgba(245,183,0,.18);color:var(--accent-gold)}
+.time-flame{background:rgba(240,68,56,.18);color:#FCA5A5}
+.time-clock,.fair-chip,.copy-inline-btn{background:var(--accent-ton-bg);color:#60A5FA}
+.money-win,.text-emerald,.hist-amt{color:var(--accent-emerald);font-weight:800}
+.money-win{font-size:11px}
+.hist-amt{font-size:13px}
+.vs-player{min-width:0;display:inline-flex;align-items:center;gap:6px}
+.vs-tag{font-size:10px;font-weight:900;color:var(--accent-gold)}
+.spec-badge{padding:4px 8px;border-radius:var(--radius-pill);background:var(--bg-inset);color:var(--text-secondary)}
+.history-list{overflow:hidden}
+.hist-row{padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--border-subtle)}
+.hist-row:last-child{border-bottom:none}
+.hist-winner{font-size:13px;font-weight:800;color:var(--text-primary)}
+.meta-chip,.fair-chip,.copy-inline-btn{height:28px;padding:0 9px;border:none;border-radius:var(--radius-pill);font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.meta-chip{background:var(--bg-elevated);color:var(--text-secondary)}
+.sheet-field{gap:8px}
+.sheet-label{font-size:12px;font-weight:700;color:var(--text-secondary)}
+.chip-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.chip-grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.stake-chip{height:38px;border:none;border-radius:var(--radius-sm);background:var(--bg-inset);color:var(--text-primary);font-size:12.5px;font-weight:800;cursor:pointer}
+.stake-chip-active{background:var(--accent-primary);color:var(--text-on-primary)}
+.preview-row{font-size:12.5px;color:var(--text-secondary)}
+.preview-total{font-size:14px;color:var(--text-primary)}
+.preview-divider{height:1px;background:var(--border-subtle)}
+.invite-card{padding:16px;border-radius:var(--radius-lg);background:var(--bg-inset);display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.invite-code{padding:8px 18px;border-radius:var(--radius-md);background:var(--bg-elevated);font-size:22px;font-weight:900;letter-spacing:.14em;color:var(--accent-gold)}
+.invite-actions,.full-btn{width:100%}
+.join-code-row{display:flex;gap:8px}
+.rng-hash{word-break:break-all;font-size:11.5px;color:var(--text-primary)}

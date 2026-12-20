@@ -1,0 +1,285 @@
+<section class="profile-page">
+  <article class="card-elevated profile-card">
+    <div class="profile-top">
+      <app-user-avatar
+        [userId]="session.user()?.id"
+        [name]="session.displayName()"
+        [avatarUrl]="session.avatarUrl()"
+        [elo]="session.eloRating()"
+        [size]="60"
+      />
+
+      <div class="profile-identity">
+        <h1 class="profile-name">{{ session.displayName() }}</h1>
+        @if (session.handleLabel()) {
+          <span class="profile-handle">{{ session.handleLabel() }}</span>
+        }
+        <button type="button" class="uid-chip num" (click)="copyUid()">
+          <span class="uid-prefix">UID</span>
+          <span>{{ uidString() }}</span>
+          @if (copiedUid()) {
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m5 12 4 4L19 6" /></svg>
+          } @else {
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+          }
+        </button>
+      </div>
+
+      <div class="donut-wrap" [attr.aria-label]="('profile.win_rate' | t) + ' ' + winRatePercent() + '%'">
+        <svg viewBox="0 0 80 80" width="74" height="74" class="donut-svg" aria-hidden="true">
+          <circle class="donut-track" cx="40" cy="40" r="30" />
+          <circle
+            class="donut-progress"
+            cx="40"
+            cy="40"
+            r="30"
+            [attr.stroke-dasharray]="donutCircumference"
+            [attr.stroke-dashoffset]="donutOffset()"
+          />
+        </svg>
+        <div class="donut-center">
+          <span class="donut-pct num">{{ winRatePercent() }}%</span>
+          <span class="donut-lbl">{{ 'profile.win_rate' | t }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-tile">
+        <span class="stat-lbl">{{ 'profile.elo' | t }}</span>
+        <span class="stat-val num">{{ session.eloRating() }}</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-lbl">{{ 'profile.total_games' | t }}</span>
+        <span class="stat-val num">{{ totalMatchesLabel() }}</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-lbl">{{ 'profile.result' | t }}</span>
+        <span class="stat-val stat-wld num">
+          <span class="txt-emerald">{{ winsCount() }}{{ 'profile.w_short' | t }}</span>
+          <span class="txt-dim">·</span>
+          <span class="txt-danger">{{ lossesCount() }}{{ 'profile.l_short' | t }}</span>
+          <span class="txt-dim">·</span>
+          <span class="txt-muted">{{ drawsCount() }}{{ 'profile.d_short' | t }}</span>
+        </span>
+      </div>
+    </div>
+  </article>
+
+  <div class="card menu-group">
+    <button type="button" class="menu-row" (click)="openSheet('lang')">
+      <span class="menu-ico ico-ton" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      </span>
+      <span class="menu-title">{{ 'profile.menu_lang' | t }}</span>
+      <span class="menu-pill">{{ currentLangLabel() }}</span>
+      <svg class="menu-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6" /></svg>
+    </button>
+
+    <a routerLink="/profile/cashback" class="menu-row">
+      <span class="menu-ico ico-violet" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5M12 7v5l3 2" />
+        </svg>
+      </span>
+      <span class="menu-title">{{ 'profile.menu_cashback' | t }}</span>
+      <span class="menu-pill pill-accent num">{{ cashbackPct() }}%</span>
+      <svg class="menu-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6" /></svg>
+    </a>
+
+    <button type="button" class="menu-row" (click)="openSheet('theme')">
+      <span class="menu-ico ico-gold" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2v-.5a1.5 1.5 0 0 1 1.5-1.5H17a5 5 0 0 0 5-5c0-5.5-4.5-10-10-10Z" />
+          <circle cx="8" cy="10" r="1" fill="currentColor" />
+          <circle cx="12" cy="7" r="1" fill="currentColor" />
+          <circle cx="16" cy="10" r="1" fill="currentColor" />
+        </svg>
+      </span>
+      <span class="menu-title">{{ 'profile.menu_themes' | t }}</span>
+      <span class="menu-pill theme-badge-pill">
+        <span class="active-dot" [style.background-color]="activeThemeOption().primary"></span>
+        <span>{{ activeThemeOption().labelKey | t }}</span>
+      </span>
+      <svg class="menu-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6" /></svg>
+    </button>
+  </div>
+
+  <div class="card menu-group">
+    <a routerLink="/profile/history" class="menu-row">
+      <span class="menu-ico ico-emerald" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      </span>
+      <span class="menu-title">{{ 'profile.menu_history' | t }}</span>
+      <span class="menu-pill num">{{ totalMatchesLabel() }}</span>
+      <svg class="menu-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6" /></svg>
+    </a>
+
+    <button type="button" class="menu-row" (click)="openSheet('faq')">
+      <span class="menu-ico ico-sky" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2 1-1.2 1.8M12 17h.01" />
+        </svg>
+      </span>
+      <span class="menu-title">{{ 'profile.menu_faq' | t }}</span>
+      <span class="menu-pill">{{ 'profile.menu_faq_sub' | t }}</span>
+      <svg class="menu-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6" /></svg>
+    </button>
+
+    <button type="button" class="menu-row" (click)="openSheet('legal')">
+      <span class="menu-ico ico-slate" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      </span>
+      <span class="menu-title">{{ 'profile.menu_legal' | t }}</span>
+      <span class="menu-pill">{{ 'profile.menu_legal_sub' | t }}</span>
+      <svg class="menu-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6" /></svg>
+    </button>
+  </div>
+
+  @if (showDevLogout()) {
+    <button type="button" class="btn btn-secondary full-btn" (click)="logout()">
+      {{ 'auth.logout' | t }}
+    </button>
+  }
+</section>
+
+<app-bottom-sheet
+  [open]="activeSheet() === 'lang'"
+  [title]="'lang.title' | t"
+  [subtitle]="'lang.subtitle' | t"
+  (closed)="closeSheet()"
+>
+  <div class="sheet-list">
+    @for (lang of i18n.options; track lang.id) {
+      <button
+        type="button"
+        class="option-row"
+        [class.option-active]="i18n.lang() === lang.id"
+        (click)="selectLang(lang.id)"
+      >
+        <span class="lang-code">{{ lang.short }}</span>
+        <span class="option-label">{{ lang.label }}</span>
+        @if (i18n.lang() === lang.id) {
+          <svg class="check-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="m5 12 4.5 4.5L19 7" /></svg>
+        }
+      </button>
+    }
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="activeSheet() === 'theme'"
+  [title]="'theme.title' | t"
+  [subtitle]="'theme.subtitle' | t"
+  (closed)="closeSheet()"
+>
+  <div class="theme-sheet-grid">
+    @for (opt of themeService.options; track opt.id) {
+      <button
+        type="button"
+        class="theme-card"
+        [class.theme-card-active]="themeService.theme() === opt.id"
+        (click)="selectTheme(opt.id)"
+      >
+        <span
+          class="theme-preview"
+          [style.background]="'linear-gradient(135deg,' + opt.canvas + ' 0%,' + opt.surface + ' 55%,' + opt.accent + ' 100%)'"
+        >
+          <span class="preview-dot" [style.background-color]="opt.primary"></span>
+          <span class="preview-bar" [style.background-color]="opt.accent"></span>
+        </span>
+        <span class="theme-name">{{ opt.labelKey | t }}</span>
+      </button>
+    }
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="activeSheet() === 'faq'"
+  [title]="'faq.title' | t"
+  (closed)="closeSheet()"
+>
+  <div class="faq-stack">
+    <input
+      type="text"
+      class="input"
+      [ngModel]="faqQuery()"
+      (ngModelChange)="faqQuery.set($event)"
+      [placeholder]="'faq.search_placeholder' | t"
+    />
+
+    @if (filteredFaq().length === 0) {
+      <p class="empty-msg">{{ 'faq.empty' | t }}</p>
+    } @else {
+      <div class="accordion-list">
+        @for (item of filteredFaq(); track item.id) {
+          <article class="faq-item" [class.faq-open]="expandedFaqId() === item.id">
+            <button type="button" class="faq-trigger" (click)="toggleFaq(item.id)">
+              <span class="faq-q">{{ item.q }}</span>
+              <svg
+                class="faq-chevron"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            @if (expandedFaqId() === item.id) {
+              <p class="faq-a">{{ item.a }}</p>
+            }
+          </article>
+        }
+      </div>
+    }
+  </div>
+</app-bottom-sheet>
+
+<app-bottom-sheet
+  [open]="activeSheet() === 'legal'"
+  [title]="'profile.menu_legal' | t"
+  (closed)="closeSheet()"
+>
+  <div class="legal-sheet-wrap">
+    <div class="legal-tabs" role="tablist">
+      <button
+        type="button"
+        class="legal-tab-btn"
+        [class.legal-tab-active]="legalTab() === 'terms'"
+        (click)="legalTab.set('terms')"
+      >
+        {{ 'terms_gate.tab_terms' | t }}
+      </button>
+      <button
+        type="button"
+        class="legal-tab-btn"
+        [class.legal-tab-active]="legalTab() === 'privacy'"
+        (click)="legalTab.set('privacy')"
+      >
+        {{ 'terms_gate.tab_privacy' | t }}
+      </button>
+    </div>
+
+    <app-legal-content [doc]="legalTab()" />
+  </div>
+  <div sheet-footer>
+    <button type="button" class="btn btn-primary full-btn" (click)="closeSheet()">
+      {{ 'common.understood' | t }}
+    </button>
+  </div>
+</app-bottom-sheet>

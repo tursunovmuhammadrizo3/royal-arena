@@ -1,0 +1,17 @@
+docs/
+AGENTS.md
+devdata/
+.env
+.env.*
+!.env.example
+backend/bin/
+backend/server
+frontend/node_modules/
+frontend/dist/
+frontend/out-tsc/
+frontend/.angular/
+.angular/
+tmp/
+local-test/
+*.log
+.DS_Store

@@ -1,0 +1,184 @@
+import { Injectable, signal } from '@angular/core';
+
+export type HapticKind = 'light' | 'medium' | 'success' | 'error';
+
+export interface TelegramWebAppUser {
+  id: number;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+  photo_url?: string;
+}
+
+interface TelegramHapticFeedback {
+  impactOccurred?(style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft'): void;
+  notificationOccurred?(type: 'error' | 'success' | 'warning'): void;
+}
+
+export interface TelegramWebApp {
+  initData: string;
+  initDataUnsafe?: {
+    user?: TelegramWebAppUser;
+    start_param?: string;
+  };
+  HapticFeedback?: TelegramHapticFeedback;
+  ready(): void;
+  expand(): void;
+  setHeaderColor?(color: string): void;
+  setBackgroundColor?(color: string): void;
+  enableClosingConfirmation?(): void;
+  disableClosingConfirmation?(): void;
+  openTelegramLink?(url: string): void;
+  openLink?(url: string): void;
+}
+
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp?: TelegramWebApp;
+    };
+  }
+}
+
+const APP_BG_COLOR = '#0B0F17';
+const HAPTICS_STORAGE_KEY = 'tma_haptics_enabled';
+
+export function getTelegramWebApp(): TelegramWebApp | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return window.Telegram?.WebApp ?? null;
+}
+
+@Injectable({ providedIn: 'root' })
+export class TelegramService {
+  readonly hapticsEnabled = signal<boolean>(this.readHapticsPreference());
+
+  get webApp(): TelegramWebApp | null {
+    return getTelegramWebApp();
+  }
+
+  get initData(): string {
+    return this.webApp?.initData?.trim() ?? '';
+  }
+
+  get isInsideTelegram(): boolean {
+    return this.initData.length > 0;
+  }
+
+  get user(): TelegramWebAppUser | null {
+    return this.webApp?.initDataUnsafe?.user ?? null;
+  }
+
+  get startParam(): string {
+    const nativeParam = this.webApp?.initDataUnsafe?.start_param?.trim() ?? '';
+    if (nativeParam) {
+      return nativeParam;
+    }
+    if (typeof window === 'undefined') {
+      return '';
+    }
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('tgWebAppStartParam') ?? params.get('startapp') ?? '').trim();
+  }
+
+  init(): void {
+    const app = this.webApp;
+    if (!app) {
+      return;
+    }
+    this.safeCall(() => app.ready());
+    this.safeCall(() => app.expand());
+    this.safeCall(() => app.setHeaderColor?.(APP_BG_COLOR));
+    this.safeCall(() => app.setBackgroundColor?.(APP_BG_COLOR));
+  }
+
+  setHapticsEnabled(enabled: boolean): void {
+    this.hapticsEnabled.set(enabled);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(HAPTICS_STORAGE_KEY, enabled ? '1' : '0');
+      } catch {
+        return;
+      }
+    }
+  }
+
+  haptic(kind: HapticKind): void {
+    if (!this.hapticsEnabled()) {
+      return;
+    }
+    const feedback = this.webApp?.HapticFeedback;
+    if (!feedback) {
+      return;
+    }
+    if (kind === 'light' || kind === 'medium') {
+      this.safeCall(() => feedback.impactOccurred?.(kind));
+      return;
+    }
+    this.safeCall(() => feedback.notificationOccurred?.(kind));
+  }
+
+  enableClosingConfirmation(enabled: boolean): void {
+    const app = this.webApp;
+    if (!app) {
+      return;
+    }
+    if (enabled) {
+      this.safeCall(() => app.enableClosingConfirmation?.());
+      return;
+    }
+    this.safeCall(() => app.disableClosingConfirmation?.());
+  }
+
+  shareLink(url: string, text = ''): void {
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+    this.openTelegramLink(shareUrl);
+  }
+
+  openTelegramLink(url: string): void {
+    const app = this.webApp;
+    if (app?.openTelegramLink) {
+      try {
+        app.openTelegramLink(url);
+        return;
+      } catch {
+        return;
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  parseJoinCode(rawParam?: string): string | null {
+    const value = (rawParam ?? this.startParam).trim();
+    if (!value.toLowerCase().startsWith('join_')) {
+      return null;
+    }
+    const code = value.slice(5).trim().toUpperCase();
+    if (!code || !/^[A-Z0-9]{4,24}$/.test(code)) {
+      return null;
+    }
+    return code;
+  }
+
+  private readHapticsPreference(): boolean {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    try {
+      return window.localStorage.getItem(HAPTICS_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  }
+
+  private safeCall(fn: () => void): void {
+    try {
+      fn();
+    } catch {
+      return;
+    }
+  }
+}

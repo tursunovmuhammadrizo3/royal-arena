@@ -1,0 +1,111 @@
+<app-bottom-sheet
+  [open]="open()"
+  [title]="heading()"
+  [subtitle]="reasonText()"
+  (closed)="closed.emit()"
+>
+  <div class="rm-stack">
+    <div
+      class="rm-hero"
+      [class.rm-hero-win]="outcome() === 'win'"
+      [class.rm-hero-loss]="outcome() === 'loss'"
+      [class.rm-hero-draw]="outcome() === 'draw'"
+    >
+      <div class="rm-badge">
+        @if (outcome() === 'win') {
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4Z" />
+            <path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" />
+          </svg>
+        } @else if (outcome() === 'draw') {
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9h12M6 15h12" />
+          </svg>
+        } @else {
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M15 9l-6 6M9 9l6 6" />
+          </svg>
+        }
+      </div>
+      <div class="rm-hero-copy">
+        <span class="rm-hero-title num">{{ heroTitle() }}</span>
+        <span class="rm-hero-sub">{{ heroSubtitle() }}</span>
+      </div>
+    </div>
+
+    <div class="rm-breakdown">
+      <div class="rm-row">
+        <span class="rm-row-label">{{ 'common.stake' | t }}</span>
+        <span class="rm-row-val num">{{ payoutPreview()?.stake ?? (stakeRaw() | ton) }} TON</span>
+      </div>
+      <div class="rm-row">
+        <span class="rm-row-label">{{ 'common.total_pot' | t }}</span>
+        <span class="rm-row-val num">{{ payoutPreview()?.pot ?? '0.00' }} TON</span>
+      </div>
+      <div class="rm-divider"></div>
+      <div class="rm-row rm-row-total">
+        <span class="rm-row-label">{{ outcome() === 'draw' ? ('match.returned' | t) : ('common.payout' | t) }}</span>
+        <span
+          class="rm-row-val num"
+          [class.rm-val-win]="outcome() === 'win'"
+          [class.rm-val-draw]="outcome() === 'draw'"
+        >
+          {{ netDisplay() }}
+        </span>
+      </div>
+    </div>
+
+    @if (finished().rng_seed) {
+      <button type="button" class="rm-seed-btn" (click)="copySeed()">
+        <span class="rm-seed-label">Fair Play Seed</span>
+        <span class="rm-seed-val num">{{ shortSeed() }}</span>
+      </button>
+    }
+
+    <div class="rm-timer-wrap">
+      <div class="rm-timer-head">
+        <span class="rm-timer-label">Tezkor revanj taklifi</span>
+        <span class="rm-timer-count num">{{ secondsLeft() }}s</span>
+      </div>
+      <div class="rm-timer-track">
+        <div class="rm-timer-fill" [style.width.%]="progressPercent()"></div>
+      </div>
+    </div>
+
+    <div class="rm-cta-stack">
+      <button
+        type="button"
+        class="btn btn-primary rm-btn num"
+        [disabled]="submitting() || insufficientRematch()"
+        (click)="rematchClick.emit()"
+      >
+        {{ submitting() ? 'Qidirilmoqda...' : rematchLabel() }}
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-ton rm-btn num"
+        [disabled]="submitting() || insufficientDouble()"
+        (click)="doubleClick.emit()"
+      >
+        {{ 'match.double_stake' | t }} · {{ doubleStakeDisplay() }} TON
+      </button>
+
+      @if (insufficientDouble() && !insufficientRematch()) {
+        <p class="rm-warn">{{ 'match.no_bal_double' | t }}</p>
+      } @else if (insufficientRematch()) {
+        <p class="rm-warn">{{ 'match.no_bal_rematch' | t }}</p>
+      }
+
+      <button
+        type="button"
+        class="btn btn-secondary rm-btn"
+        [disabled]="submitting()"
+        (click)="lobbyClick.emit()"
+      >
+        {{ 'match.back_lobby' | t }}
+      </button>
+    </div>
+  </div>
+</app-bottom-sheet>

@@ -1,0 +1,506 @@
+<section class="poker-page">
+  <header class="top-bar">
+    <div class="bar-group">
+      <a routerLink="/games/poker" class="icon-btn" aria-label="Orqaga">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </a>
+      <button type="button" class="icon-btn" aria-label="Stol menyusi" (click)="openMenu()">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="bar-center">
+      <span class="table-title">{{ tableName() }}</span>
+      @if (isSpectator()) {
+        <span class="spectate-pill">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>{{ 'spectate.badge' | t }}</span>
+        </span>
+      } @else {
+        <button
+          type="button"
+          class="unit-toggle num"
+          (click)="toggleDisplayUnit()"
+          [attr.aria-label]="'Birlikni almashtirish: ' + displayUnit()"
+        >
+          <span>{{ blindsHeaderText() }}</span>
+          <span class="unit-badge">{{ displayUnit() }}</span>
+        </button>
+      }
+    </div>
+
+    <div class="bar-group">
+      <button
+        type="button"
+        class="icon-btn"
+        [class.icon-btn-muted]="!hapticsEnabled()"
+        aria-label="Vibratsiyani yoqish yoki o‘chirish"
+        (click)="toggleHaptics()"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="4" width="10" height="16" rx="2" />
+          <path d="M3 9v6M21 9v6" />
+          @if (!hapticsEnabled()) {
+            <path d="M4 4l16 16" />
+          }
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        [class.icon-btn-active]="reactionsOpen()"
+        aria-label="Tezkor reaksiya"
+        (click)="toggleReactions()"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2M9 10h.01M15 10h.01" />
+        </svg>
+      </button>
+    </div>
+
+    @if (reactionsOpen()) {
+      <div class="reaction-popover" role="menu" aria-label="Reaksiyalar">
+        @for (emoji of quickReactions; track emoji) {
+          <button type="button" class="reaction-btn" (click)="sendReaction(emoji)">
+            {{ emoji }}
+          </button>
+        }
+      </div>
+    }
+  </header>
+
+  @if (loading() && !pokerState() && !tableSummary()) {
+    <div class="state-box">
+      <app-skeleton variant="board" />
+    </div>
+  } @else if (!loading() && !pokerState() && !tableSummary()) {
+    <div class="state-box">
+      <h2 class="state-title">{{ 'poker.not_found' | t }}</h2>
+      <p class="state-copy">{{ 'poker.not_found_desc' | t }}</p>
+      <a routerLink="/lobby" class="btn btn-primary state-cta">{{ 'poker.back_lobby' | t }}</a>
+    </div>
+  } @else {
+    <main class="table-viewport">
+      <div class="felt-stage" [class.mode-9]="isNineMax()" [class.mode-5]="!isNineMax()">
+        <div class="oval-rail felt-rail">
+          <div class="oval-felt felt-surface">
+            <div class="felt-inlay"></div>
+          </div>
+        </div>
+
+        <div class="board-center">
+          <div class="street-pill num">
+            @if (pokerState()?.hand_number; as handNo) {
+              <span>#{{ handNo }}</span>
+              <span class="dot">·</span>
+            }
+            <span>{{ streetLabel() }}</span>
+          </div>
+
+          @if (displayedPots().length > 0) {
+            <div class="pots-row">
+              @for (pot of displayedPots(); track $index) {
+                <app-chip-stack
+                  [amount]="pot.amount"
+                  [unit]="displayUnit()"
+                  [bigBlind]="bigBlindRaw()"
+                  [label]="displayedPots().length > 1 ? pot.label : ''"
+                  [compact]="displayedPots().length > 1"
+                  size="sm"
+                />
+              }
+            </div>
+          }
+
+          <div class="community-row">
+            @for (slot of communitySlots; track slot) {
+              @if (pokerState()?.community?.[slot]; as cardCode) {
+                <app-playing-card
+                  [code]="cardCode"
+                  size="sm"
+                  [highlighted]="isCommunityWinning(cardCode)"
+                />
+              } @else {
+                <app-playing-card size="sm" />
+              }
+            }
+          </div>
+
+          @if (showdownBanner(); as banner) {
+            <div class="showdown-pill num">{{ banner }}</div>
+          }
+        </div>
+
+        @for (slot of opponentSlots(); track slot.seatIndex) {
+          @if (slot.seat?.occupied && slot.seat; as seat) {
+            @if (hasPositiveBet(seat.street_bet)) {
+              <div
+                class="seat-bet"
+                [style.top]="slot.placement.bet.top"
+                [style.left]="slot.placement.bet.left"
+              >
+                <app-chip-stack
+                  [amount]="seat.street_bet || '0'"
+                  [unit]="displayUnit()"
+                  [bigBlind]="bigBlindRaw()"
+                  [compact]="true"
+                  orientation="column"
+                  size="sm"
+                />
+              </div>
+            }
+
+            <div
+              class="seat-anchor"
+              [class.pod-9]="isNineMax()"
+              [class.pod-5]="!isNineMax()"
+              [style.top]="slot.placement.seat.top"
+              [style.left]="slot.placement.seat.left"
+            >
+              <div
+                class="opp-pod"
+                [class.pod-turn]="seat.is_turn"
+                [class.pod-dimmed]="seat.folded || seat.is_sitting_out"
+              >
+                <div class="opp-top">
+                  <app-avatar-timer
+                    [userId]="seat.user_id"
+                    [name]="playerName(seat, 14)"
+                    [isBot]="!!seat.is_bot"
+                    [active]="seat.is_turn"
+                    [dimmed]="seat.folded || seat.is_sitting_out"
+                    [progress]="seat.is_turn ? turnProgress() : null"
+                    [secondsLeft]="seat.is_turn ? turnSecondsLeft() : null"
+                    [totalSeconds]="turnTotalSeconds()"
+                    [showSeconds]="seat.is_turn"
+                    [size]="isNineMax() ? 'sm' : 'md'"
+                  />
+
+                  @if (seat.is_dealer) {
+                    <span class="dealer-btn" aria-label="Diler">D</span>
+                  }
+
+                  @if (seat.hole_cards && seat.hole_cards.length === 2) {
+                    <div class="opp-cards opp-cards-open">
+                      @for (code of seat.hole_cards; track $index) {
+                        <app-playing-card
+                          [code]="code"
+                          size="xs"
+                          [tilt]="$index === 0 ? -7 : 7"
+                          [highlighted]="isSeatCardWinning(seat, code)"
+                        />
+                      }
+                    </div>
+                  } @else if (seat.has_cards || (seat.in_hand && seat.folded)) {
+                    <div class="opp-cards">
+                      <app-playing-card [faceDown]="true" size="xs" [tilt]="-8" [dimmed]="seat.folded" />
+                      <app-playing-card [faceDown]="true" size="xs" [tilt]="8" [dimmed]="seat.folded" />
+                    </div>
+                  }
+                </div>
+
+                <div class="opp-plate">
+                  <span class="opp-name">{{ playerName(seat, isNineMax() ? 8 : 10) }}</span>
+                  <span class="opp-stack num">{{ formatStack(seat.stack) }}</span>
+                </div>
+
+                @if (seat.last_hand_rank_uz && pokerState()?.street === 'showdown') {
+                  <span class="rank-chip">{{ seat.last_hand_rank_uz }}</span>
+                } @else if (actionBadge(seat); as badge) {
+                  <span class="act-chip" [class]="'act-chip act-' + badge.tone">{{ badge.label }}</span>
+                }
+              </div>
+            </div>
+          } @else {
+            <div
+              class="seat-anchor"
+              [style.top]="slot.placement.seat.top"
+              [style.left]="slot.placement.seat.left"
+            >
+              <button
+                type="button"
+                class="empty-seat"
+                [class.empty-seat-9]="isNineMax()"
+                [class.empty-seat-readonly]="isHeroSeated() || isSpectator()"
+                [disabled]="isHeroSeated() || isSpectator()"
+                [attr.aria-label]="(isHeroSeated() || isSpectator()) ? 'Bo‘sh o‘rin' : 'O‘rin ' + (slot.seatIndex + 1) + ' ga o‘tirish'"
+                (click)="onEmptySeatClick(slot.seatIndex)"
+              >
+                @if (!isHeroSeated() && !isSpectator()) {
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                } @else {
+                  <span class="empty-dot"></span>
+                }
+              </button>
+            </div>
+          }
+        }
+
+        @if (heroSlot(); as hSlot) {
+          @if (isHeroSeated() && heroSeat(); as hero) {
+            @if (hasPositiveBet(hero.street_bet)) {
+              <div
+                class="seat-bet"
+                [style.top]="hSlot.placement.bet.top"
+                [style.left]="hSlot.placement.bet.left"
+              >
+                <app-chip-stack
+                  [amount]="hero.street_bet || '0'"
+                  [unit]="displayUnit()"
+                  [bigBlind]="bigBlindRaw()"
+                  [compact]="true"
+                  size="sm"
+                />
+              </div>
+            }
+
+            <div
+              class="seat-anchor hero-anchor"
+              [style.top]="hSlot.placement.seat.top"
+              [style.left]="hSlot.placement.seat.left"
+            >
+              @for (rx of activeReactions(); track rx.seq) {
+                <span class="floating-reaction">{{ rx.emoji }}</span>
+              }
+
+              @if (showTimeBankButton()) {
+                <button type="button" class="time-bank-pill num" (click)="submitTimeBank()">
+                  +15s Time Bank
+                </button>
+              }
+
+              <div class="hero-pod" [class.hero-turn]="hero.is_turn">
+                <div class="hero-avatar-wrap">
+                  <app-avatar-timer
+                    [userId]="session.user()?.id"
+                    [name]="session.displayName()"
+                    [avatarUrl]="session.avatarUrl()"
+                    [elo]="session.eloRating()"
+                    [active]="hero.is_turn"
+                    [dimmed]="hero.folded || hero.is_sitting_out"
+                    [progress]="hero.is_turn ? turnProgress() : null"
+                    [secondsLeft]="hero.is_turn ? turnSecondsLeft() : null"
+                    [totalSeconds]="turnTotalSeconds()"
+                    [showSeconds]="hero.is_turn"
+                    size="md"
+                  />
+                  @if (hero.is_dealer) {
+                    <span class="dealer-btn dealer-hero" aria-label="Diler">D</span>
+                  }
+                </div>
+
+                @if (hero.hole_cards && hero.hole_cards.length === 2) {
+                  <div class="hero-cards">
+                    @for (code of hero.hole_cards; track $index) {
+                      <app-playing-card
+                        [code]="code"
+                        size="md"
+                        [tilt]="$index === 0 ? -6 : 6"
+                        [dimmed]="hero.folded"
+                        [highlighted]="isSeatCardWinning(hero, code)"
+                      />
+                    }
+                  </div>
+                }
+
+                <div class="hero-meta">
+                  <span class="hero-stack num">{{ formatMoney(hero.stack) }}</span>
+                  @if (pokerState()?.hero_hand_label_uz && hero.in_hand && !hero.folded) {
+                    <span class="hero-hand-pill">{{ pokerState()?.hero_hand_label_uz }}</span>
+                  } @else if (actionBadge(hero); as badge) {
+                    <span class="act-chip" [class]="'act-chip act-' + badge.tone">{{ badge.label }}</span>
+                  }
+                </div>
+              </div>
+            </div>
+          } @else if (hSlot.seat?.occupied && hSlot.seat; as guest) {
+            @if (hasPositiveBet(guest.street_bet)) {
+              <div
+                class="seat-bet"
+                [style.top]="hSlot.placement.bet.top"
+                [style.left]="hSlot.placement.bet.left"
+              >
+                <app-chip-stack
+                  [amount]="guest.street_bet || '0'"
+                  [unit]="displayUnit()"
+                  [bigBlind]="bigBlindRaw()"
+                  [compact]="true"
+                  size="sm"
+                />
+              </div>
+            }
+
+            <div
+              class="seat-anchor"
+              [class.pod-9]="isNineMax()"
+              [class.pod-5]="!isNineMax()"
+              [style.top]="hSlot.placement.seat.top"
+              [style.left]="hSlot.placement.seat.left"
+            >
+              <div class="opp-pod" [class.pod-turn]="guest.is_turn" [class.pod-dimmed]="guest.folded || guest.is_sitting_out">
+                <div class="opp-top">
+                  <app-avatar-timer
+                    [userId]="guest.user_id"
+                    [name]="playerName(guest, 14)"
+                    [isBot]="!!guest.is_bot"
+                    [active]="guest.is_turn"
+                    [progress]="guest.is_turn ? turnProgress() : null"
+                    [secondsLeft]="guest.is_turn ? turnSecondsLeft() : null"
+                    [totalSeconds]="turnTotalSeconds()"
+                    [showSeconds]="guest.is_turn"
+                    [size]="isNineMax() ? 'sm' : 'md'"
+                  />
+                  @if (guest.is_dealer) {
+                    <span class="dealer-btn" aria-label="Diler">D</span>
+                  }
+                  @if (guest.hole_cards && guest.hole_cards.length === 2) {
+                    <div class="opp-cards opp-cards-open">
+                      @for (code of guest.hole_cards; track $index) {
+                        <app-playing-card [code]="code" size="xs" [tilt]="$index === 0 ? -7 : 7" />
+                      }
+                    </div>
+                  } @else if (guest.has_cards) {
+                    <div class="opp-cards">
+                      <app-playing-card [faceDown]="true" size="xs" [tilt]="-8" />
+                      <app-playing-card [faceDown]="true" size="xs" [tilt]="8" />
+                    </div>
+                  }
+                </div>
+                <div class="opp-plate">
+                  <span class="opp-name">{{ playerName(guest, 10) }}</span>
+                  <span class="opp-stack num">{{ formatStack(guest.stack) }}</span>
+                </div>
+              </div>
+            </div>
+          } @else {
+            <div
+              class="seat-anchor"
+              [style.top]="hSlot.placement.seat.top"
+              [style.left]="hSlot.placement.seat.left"
+            >
+              <button
+                type="button"
+                class="empty-seat"
+                [class.empty-seat-readonly]="isSpectator()"
+                [disabled]="isSpectator()"
+                [attr.aria-label]="isSpectator() ? 'Bo‘sh o‘rin' : 'O‘rin ' + (hSlot.seatIndex + 1) + ' ga o‘tirish'"
+                (click)="onEmptySeatClick(hSlot.seatIndex)"
+              >
+                @if (!isSpectator()) {
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                } @else {
+                  <span class="empty-dot"></span>
+                }
+              </button>
+            </div>
+          }
+        }
+      </div>
+    </main>
+
+    @if (isSpectator()) {
+      <footer class="spectate-bar">
+        <span class="spectate-note">{{ 'spectate.readonly_note' | t }}</span>
+        <a routerLink="/games/poker" class="btn btn-secondary btn-sm">{{ 'common.back' | t }}</a>
+      </footer>
+    } @else {
+    <app-poker-dock
+      [isHeroSeated]="isHeroSeated()"
+      [heroSittingOut]="!!heroSeat()?.is_sitting_out"
+      [isHeroTurn]="isHeroTurn()"
+      [handActive]="!!pokerState()?.hand_active"
+      [firstEmptySeatIndex]="firstEmptySeatIndex()"
+      [minBuyInRaw]="minBuyInRaw()"
+      [maxBuyInRaw]="maxBuyInRaw()"
+      [showRaiseSlider]="showRaiseSlider()"
+      [raisePresets]="raisePresets()"
+      [raiseTargetNano]="raiseTargetNano()"
+      [raiseSliderValue]="raiseSliderValue()"
+      [raiseAmountText]="formatNano(raiseTargetNano())"
+      [toCallText]="formatMoney(pokerState()?.to_call)"
+      [canCheck]="!!pokerState()?.can_check"
+      [canRaise]="!!pokerState()?.can_raise"
+      [isCallAllIn]="isCallAllIn()"
+      [isRaiseAllIn]="isRaiseAllIn()"
+      [preAction]="preAction()"
+      (sitClick)="openBuyInSheet($event)"
+      (sitInClick)="toggleSitOut()"
+      (presetClick)="applyRaisePreset($event)"
+      (raiseSliderChange)="onRaiseSliderChange($event)"
+      (foldClick)="submitFold()"
+      (checkOrCallClick)="submitCheckOrCall()"
+      (raiseClick)="submitRaise()"
+      (preActionClick)="togglePreAction($event)"
+    />
+    }
+  }
+</section>
+
+<app-poker-sheets
+  [tableName]="tableName()"
+  [maxSeats]="maxSeats()"
+  [walletBalanceRaw]="session.balanceText()"
+  [minBuyInRaw]="minBuyInRaw()"
+  [maxBuyInRaw]="maxBuyInRaw()"
+  [heroStackRaw]="heroSeat()?.stack || '0'"
+  [heroSittingOut]="!!heroSeat()?.is_sitting_out"
+  [heroInActiveHand]="heroInActiveHand()"
+  [isHeroSeated]="isHeroSeated()"
+  [menuOpen]="menuSheetOpen()"
+  [buyInOpen]="buyInSheetOpen()"
+  [rebuyOpen]="rebuySheetOpen()"
+  [cashOutOpen]="cashOutSheetOpen()"
+  [fairPlayOpen]="fairPlaySheetOpen()"
+  [helpOpen]="helpSheetOpen()"
+  [buyInSeatIndex]="buyInSeatIndex()"
+  [buyInAmountNano]="buyInAmountNano()"
+  [buyInFormattedByUnit]="formatNano(buyInAmountNano())"
+  [buyInSliderValue]="buyInSliderValue()"
+  [buyInAutoTopUp]="buyInAutoTopUp()"
+  [canAffordMinBuyIn]="canAffordMinBuyIn()"
+  [submittingSit]="submittingSit()"
+  [rebuyAmountNano]="rebuyAmountNano()"
+  [rebuySliderValue]="rebuySliderValue()"
+  [rebuyMinAllowedNano]="rebuyMinAllowedNano()"
+  [rebuyMaxAllowedNano]="rebuyMaxAllowedNano()"
+  [heroStackNano]="heroStackNano()"
+  [isRebuyMaxZero]="isRebuyMaxZero()"
+  [canSubmitRebuy]="canSubmitRebuy()"
+  [submittingRebuy]="submittingRebuy()"
+  [submittingStand]="submittingStand()"
+  [activeRngHash]="activeRngHash()"
+  [activeRngSeed]="activeRngSeed()"
+  [latestSeedHand]="latestSeedHand()"
+  (menuClosed)="menuSheetOpen.set(false)"
+  (buyInClosed)="buyInSheetOpen.set(false)"
+  (rebuyClosed)="rebuySheetOpen.set(false)"
+  (cashOutClosed)="cashOutSheetOpen.set(false)"
+  (fairPlayClosed)="fairPlaySheetOpen.set(false)"
+  (helpClosed)="helpSheetOpen.set(false)"
+  (toggleSitOutClick)="toggleSitOut()"
+  (openRebuyClick)="openRebuyFromMenu()"
+  (openCashOutClick)="openCashOutFromMenu()"
+  (openFairPlayClick)="openFairPlayFromMenu()"
+  (openHelpClick)="openHelpFromMenu()"
+  (goLobbyClick)="goToLobby()"
+  (buyInSliderChange)="onBuyInSliderChange($event)"
+  (buyInPresetClick)="setBuyInPreset($event)"
+  (buyInAutoTopUpChange)="buyInAutoTopUp.set($event)"
+  (confirmSitClick)="confirmSit()"
+  (rebuySliderChange)="onRebuySliderChange($event)"
+  (confirmRebuyClick)="confirmRebuy()"
+  (confirmCashOutClick)="confirmCashOut()"
+  (copyClick)="copyText($event.value, $event.label)"
+/>
