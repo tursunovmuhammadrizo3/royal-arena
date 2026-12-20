@@ -15,7 +15,7 @@
             "outputPath": "dist/tma-client",
             "index": "apps/tma-client/src/index.html",
             "browser": "apps/tma-client/src/main.ts",
-            "polyfills": ["zone.js"],
+            "polyfills": ["apps/tma-client/src/polyfills-buffer.ts", "zone.js"],
             "tsConfig": "apps/tma-client/tsconfig.app.json",
             "assets": [
               {

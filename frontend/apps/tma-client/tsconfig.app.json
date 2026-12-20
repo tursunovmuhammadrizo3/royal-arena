@@ -4,6 +4,6 @@
     "outDir": "../../out-tsc/tma-client",
     "types": []
   },
-  "files": ["src/main.ts"],
+  "files": ["src/polyfills-buffer.ts", "src/main.ts"],
   "include": ["src/**/*.d.ts", "../../libs/shared/src/**/*.ts"]
 }
