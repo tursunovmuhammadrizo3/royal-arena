@@ -13,53 +13,7 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
         <div class="emblem-stage">
           <div class="emblem-halo"></div>
           <div class="emblem-shell">
-            <svg viewBox="0 0 96 96" width="84" height="84" fill="none">
-              <defs>
-                <linearGradient id="spShieldGrad" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#2D1B69" />
-                  <stop offset="52%" stop-color="#162231" />
-                  <stop offset="100%" stop-color="#0A1320" />
-                </linearGradient>
-                <linearGradient id="spGoldGrad" x1="12" y1="8" x2="84" y2="88" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#FFF0A8" />
-                  <stop offset="48%" stop-color="#F5B700" />
-                  <stop offset="100%" stop-color="#B87D00" />
-                </linearGradient>
-                <linearGradient id="spGemGrad" x1="48" y1="26" x2="48" y2="70" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#60F760" />
-                  <stop offset="100%" stop-color="#009E01" />
-                </linearGradient>
-              </defs>
-
-              <path
-                d="M48 6L84 22V50C84 71 67 84 48 90C29 84 12 71 12 50V22L48 6Z"
-                fill="url(#spShieldGrad)"
-                stroke="url(#spGoldGrad)"
-                stroke-width="3.5"
-              />
-              <path
-                d="M48 13L77 26V49C77 66 63 77 48 82C33 77 19 66 19 49V26L48 13Z"
-                stroke="#F5B700"
-                stroke-opacity="0.28"
-                stroke-width="1.4"
-              />
-              <path
-                d="M31 37L38 25L48 34L58 25L65 37H31Z"
-                fill="url(#spGoldGrad)"
-              />
-              <path
-                d="M48 41L64 56L48 72L32 56L48 41Z"
-                fill="url(#spGemGrad)"
-                stroke="#E8FFE8"
-                stroke-opacity="0.45"
-                stroke-width="1.2"
-              />
-              <path
-                d="M48 41L55 56L48 72L41 56L48 41Z"
-                fill="#FFFFFF"
-                fill-opacity="0.18"
-              />
-            </svg>
+            <img src="/icon.png" alt="Duel Club" class="splash-wolf" />
             <div class="emblem-sweep"></div>
           </div>
         </div>
@@ -82,7 +36,7 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
       align-items: center;
       justify-content: center;
       background:
-        radial-gradient(ellipse 85% 55% at 50% 40%, rgba(110, 66, 229, 0.32) 0%, rgba(13, 21, 32, 0.98) 65%),
+        radial-gradient(ellipse 80% 50% at 50% 38%, rgba(30, 150, 252, 0.24) 0%, rgba(11, 23, 33, 0.98) 65%),
         var(--bg-app);
       transition: opacity 360ms ease, visibility 360ms ease;
     }
@@ -95,11 +49,11 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
 
     .splash-glow {
       position: absolute;
-      width: 300px;
-      height: 300px;
+      width: 320px;
+      height: 320px;
       border-radius: 50%;
-      background: radial-gradient(circle, rgba(245, 183, 0, 0.22) 0%, rgba(124, 58, 237, 0.14) 45%, transparent 72%);
-      filter: blur(18px);
+      background: radial-gradient(circle, rgba(30, 150, 252, 0.26) 0%, rgba(0, 200, 83, 0.14) 48%, transparent 72%);
+      filter: blur(22px);
       animation: haloPulse 1.1s ease-out forwards;
     }
 
@@ -115,8 +69,8 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
 
     .emblem-stage {
       position: relative;
-      width: 112px;
-      height: 112px;
+      width: 128px;
+      height: 128px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -125,22 +79,32 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
 
     .emblem-halo {
       position: absolute;
-      inset: 6px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(245, 183, 0, 0.36) 0%, transparent 70%);
-      filter: blur(10px);
+      inset: -4px;
+      border-radius: 34px;
+      background: linear-gradient(135deg, rgba(30, 150, 252, 0.55), rgba(0, 200, 83, 0.45));
+      filter: blur(16px);
+      opacity: 0.7;
     }
 
     .emblem-shell {
       position: relative;
-      width: 96px;
-      height: 96px;
+      width: 116px;
+      height: 116px;
       border-radius: 28px;
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
-      filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.55));
+      background: #0B1721;
+      border: 2px solid rgba(30, 150, 252, 0.42);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58), 0 0 24px rgba(30, 150, 252, 0.2);
+    }
+
+    .splash-wolf {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
     }
 
     .emblem-sweep {
@@ -148,21 +112,22 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
       inset: -40%;
       background: linear-gradient(
         115deg,
-        transparent 36%,
-        rgba(255, 240, 168, 0.48) 50%,
-        transparent 64%
+        transparent 38%,
+        rgba(255, 255, 255, 0.32) 50%,
+        transparent 62%
       );
       transform: translateX(-120%);
-      animation: goldSweep 900ms 180ms ease-in-out forwards;
+      animation: wolfSweep 920ms 180ms ease-in-out forwards;
     }
 
     .splash-brand {
-      margin: 4px 0 0;
-      font-size: 24px;
+      margin: 6px 0 0;
+      font-size: 26px;
       font-weight: 800;
-      letter-spacing: -0.025em;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
       color: #FFFFFF;
-      text-shadow: 0 4px 20px rgba(124, 58, 237, 0.5);
+      text-shadow: 0 4px 22px rgba(30, 150, 252, 0.42);
       animation: wordRise 520ms 140ms ease-out both;
     }
 
@@ -177,8 +142,8 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
 
     .splash-bar-track {
       margin-top: 10px;
-      width: 156px;
-      height: 5px;
+      width: 168px;
+      height: 4px;
       border-radius: var(--radius-pill);
       background: rgba(255, 255, 255, 0.1);
       overflow: hidden;
@@ -189,7 +154,7 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
       height: 100%;
       width: 0;
       border-radius: var(--radius-pill);
-      background: linear-gradient(90deg, var(--accent-violet), var(--accent-gold), var(--accent-emerald));
+      background: linear-gradient(90deg, #1E96FC, #00C853);
       animation: barFill 950ms cubic-bezier(0.25, 0.85, 0.3, 1) forwards;
     }
 
@@ -200,7 +165,7 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
       }
       70% {
         opacity: 1;
-        transform: scale(1.06) translateY(-2px);
+        transform: scale(1.05) translateY(-2px);
       }
       100% {
         opacity: 1;
@@ -208,7 +173,7 @@ import { TranslatePipe } from '../../i18n/translate.pipe';
       }
     }
 
-    @keyframes goldSweep {
+    @keyframes wolfSweep {
       0% {
         transform: translateX(-110%);
       }

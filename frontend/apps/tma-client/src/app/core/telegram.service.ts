@@ -40,7 +40,7 @@ declare global {
   }
 }
 
-const APP_BG_COLOR = '#0B0F17';
+const APP_BG_COLOR = '#0B1721';
 const HAPTICS_STORAGE_KEY = 'tma_haptics_enabled';
 
 export function getTelegramWebApp(): TelegramWebApp | null {

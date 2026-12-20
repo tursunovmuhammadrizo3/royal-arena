@@ -26,7 +26,7 @@ const (
 	providerTelegram = "telegram"
 	providerEmail    = "email"
 
-	defaultLang  = "uz"
+	defaultLang  = "ru"
 	defaultTheme = "royal_stake"
 
 	moneyScale int32 = 9
@@ -266,7 +266,7 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 	err := s.pool.QueryRow(ctx, `
 		SELECT u.id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.is_blocked,
 		       u.accepted_terms_at, COALESCE(u.accepted_terms_version, ''),
-		       COALESCE(NULLIF(u.preferred_lang, ''), 'uz'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
+		       COALESCE(NULLIF(u.preferred_lang, ''), 'ru'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
 		       w.balance::text, w.locked_balance::text, w.wager_remaining::text
 		FROM users u
 		JOIN wallets w ON w.user_id = u.id
@@ -387,7 +387,7 @@ func findTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string) (teleg
 	err := tx.QueryRow(ctx, `
 		SELECT u.id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.role, u.is_blocked,
 		       u.accepted_terms_at, COALESCE(u.accepted_terms_version, ''),
-		       COALESCE(NULLIF(u.preferred_lang, ''), 'uz'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
+		       COALESCE(NULLIF(u.preferred_lang, ''), 'ru'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
 		       w.balance::text, w.locked_balance::text, w.wager_remaining::text
 		FROM user_identities ui
 		JOIN users u ON u.id = ui.user_id

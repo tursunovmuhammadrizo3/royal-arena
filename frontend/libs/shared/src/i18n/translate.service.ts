@@ -48,8 +48,8 @@ export class TranslateService {
   }
 
   t(key: string, params?: TranslationParams): string {
-    const active = DICTS[this.lang()] ?? UZ_DICT;
-    const raw = active[key] ?? UZ_DICT[key] ?? key;
+    const active = DICTS[this.lang()] ?? RU_DICT;
+    const raw = active[key] ?? RU_DICT[key] ?? UZ_DICT[key] ?? key;
     if (!params) {
       return raw;
     }
@@ -66,9 +66,9 @@ export class TranslateService {
         return saved;
       }
     } catch {
-      return 'uz';
+      return 'ru';
     }
-    return 'uz';
+    return 'ru';
   }
 
   private saveToStorage(lang: AppLang): void {

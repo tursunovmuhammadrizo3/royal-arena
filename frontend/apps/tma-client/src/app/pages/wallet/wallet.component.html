@@ -504,29 +504,6 @@
       }
     </div>
 
-    <div
-      class="route-box"
-      [class.route-auto]="withdrawRoute() === 'auto'"
-      [class.route-manual]="withdrawRoute() === 'manual'"
-    >
-      @if (withdrawRoute() === 'auto') {
-        <span class="pill pill-emerald self-start">{{ 'wallet.route_auto' | t }}</span>
-      } @else if (withdrawRoute() === 'manual') {
-        <span class="pill pill-gold self-start">{{ 'wallet.route_manual' | t }}</span>
-      } @else {
-        <span class="text-xs font-extrabold">{{ 'wallet.route_title' | t }}</span>
-      }
-      <p class="m-0 text-xs leading-snug muted-copy num">
-        @if (withdrawRoute() === 'auto') {
-          {{ 'wallet.route_auto_desc' | t: { limit: (autoWithdrawLimitText() | ton) } }}
-        } @else if (withdrawRoute() === 'manual') {
-          {{ 'wallet.route_manual_desc' | t: { limit: (autoWithdrawLimitText() | ton) } }}
-        } @else {
-          {{ 'wallet.route_default_desc' | t: { limit: (autoWithdrawLimitText() | ton) } }}
-        }
-      </p>
-    </div>
-
     <button
       type="button"
       class="btn btn-primary w-full"

@@ -1,43 +1,43 @@
 :root,
 html[data-theme="royal_stake"] {
-  --bg-app: #0D1520;
-  --bg-surface: #162231;
-  --bg-elevated: #1E2E42;
-  --bg-hover: #273B54;
-  --bg-inset: #091019;
-  --header-glass: rgba(13, 21, 32, 0.88);
-  --nav-glass: rgba(13, 21, 32, 0.94);
+  --bg-app: #0B1721;
+  --bg-surface: #11222F;
+  --bg-elevated: #172E3F;
+  --bg-hover: #1F3B50;
+  --bg-inset: #071017;
+  --header-glass: rgba(11, 23, 33, 0.88);
+  --nav-glass: rgba(11, 23, 33, 0.95);
 
-  --border-subtle: rgba(255, 255, 255, 0.055);
-  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(30, 150, 252, 0.2);
 
   --text-primary: #F8FAFC;
-  --text-secondary: #A2B3C8;
-  --text-muted: #6E829B;
+  --text-secondary: #A6B8C7;
+  --text-muted: #6C8294;
 
-  --accent-primary: #00E701;
-  --accent-primary-hover: #00F501;
-  --accent-primary-lip: #009E01;
-  --text-on-primary: #07130B;
+  --accent-primary: #00C853;
+  --accent-primary-hover: #16DB65;
+  --accent-primary-lip: #00963E;
+  --text-on-primary: #041A0D;
 
-  --accent-emerald: #00E701;
-  --accent-emerald-lip: #009E01;
-  --accent-emerald-bg: rgba(0, 231, 1, 0.13);
-  --accent-emerald-border: rgba(0, 231, 1, 0.34);
+  --accent-emerald: #00C853;
+  --accent-emerald-lip: #00963E;
+  --accent-emerald-bg: rgba(0, 200, 83, 0.14);
+  --accent-emerald-border: rgba(0, 200, 83, 0.36);
 
-  --accent-ton: #1475E1;
-  --accent-ton-hover: #2383F0;
-  --accent-ton-lip: #0D4E99;
-  --accent-ton-bg: rgba(20, 117, 225, 0.16);
-  --accent-ton-border: rgba(20, 117, 225, 0.38);
+  --accent-ton: #1E96FC;
+  --accent-ton-hover: #3FA7FF;
+  --accent-ton-lip: #0E6AC0;
+  --accent-ton-bg: rgba(30, 150, 252, 0.16);
+  --accent-ton-border: rgba(30, 150, 252, 0.4);
 
-  --accent-violet: #7C3AED;
-  --accent-violet-hover: #8B5CF6;
-  --accent-violet-lip: #5422B5;
-  --accent-indigo: #6E42E5;
-  --accent-royal-deep: #3B256B;
-  --accent-violet-bg: rgba(124, 58, 237, 0.18);
-  --accent-violet-border: rgba(124, 58, 237, 0.42);
+  --accent-violet: #1E96FC;
+  --accent-violet-hover: #3FA7FF;
+  --accent-violet-lip: #0E6AC0;
+  --accent-indigo: #157AD6;
+  --accent-royal-deep: #0F283A;
+  --accent-violet-bg: rgba(30, 150, 252, 0.16);
+  --accent-violet-border: rgba(30, 150, 252, 0.38);
 
   --accent-gold: #F5B700;
   --accent-gold-hover: #FFC826;
@@ -51,12 +51,12 @@ html[data-theme="royal_stake"] {
   --accent-danger-bg: rgba(240, 68, 56, 0.15);
   --accent-danger-border: rgba(240, 68, 56, 0.36);
 
-  --glow-hero: radial-gradient(circle at 85% 0%, rgba(110, 66, 229, 0.36) 0%, rgba(59, 37, 107, 0.16) 44%, transparent 72%);
-  --glow-gold: radial-gradient(circle at 50% 0%, rgba(245, 183, 0, 0.24) 0%, transparent 65%);
-  --glow-win: radial-gradient(circle at 50% 100%, rgba(0, 231, 1, 0.16) 0%, transparent 65%);
+  --glow-hero: radial-gradient(circle at 85% 0%, rgba(30, 150, 252, 0.32) 0%, rgba(0, 200, 83, 0.12) 48%, transparent 74%);
+  --glow-gold: radial-gradient(circle at 50% 0%, rgba(245, 183, 0, 0.22) 0%, transparent 65%);
+  --glow-win: radial-gradient(circle at 50% 100%, rgba(0, 200, 83, 0.18) 0%, transparent 65%);
   --ambient-bg:
-    radial-gradient(ellipse 90% 42% at 50% -10%, rgba(110, 66, 229, 0.18) 0%, transparent 70%),
-    radial-gradient(ellipse 60% 35% at 100% 10%, rgba(20, 117, 225, 0.12) 0%, transparent 65%);
+    radial-gradient(ellipse 90% 42% at 50% -10%, rgba(30, 150, 252, 0.18) 0%, transparent 70%),
+    radial-gradient(ellipse 60% 35% at 100% 10%, rgba(0, 200, 83, 0.12) 0%, transparent 65%);
 
   --felt-center: #197053;
   --felt-mid: #0F4735;

@@ -14,10 +14,10 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     id: 'royal_stake',
     labelKey: 'theme.royal_stake',
-    canvas: '#0D1520',
-    surface: '#162231',
-    primary: '#00E701',
-    accent: '#7C3AED',
+    canvas: '#0B1721',
+    surface: '#11222F',
+    primary: '#00C853',
+    accent: '#1E96FC',
   },
   {
     id: 'stake_ocean',

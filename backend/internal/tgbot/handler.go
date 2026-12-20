@@ -5,17 +5,23 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
+
+//go:embed start-banner.jpg
+var startBannerJPEG []byte
 
 const (
 	webhookPath      = "/api/v1/telegram/webhook"
@@ -23,6 +29,8 @@ const (
 	maxWebhookBytes  = 64 << 10
 	defaultAPIBase   = "https://api.telegram.org"
 	defaultCallLimit = 10 * time.Second
+	welcomeCaption   = "<b>Добро пожаловать в DUEL CLUB!</b>\n\nГотовы к живым поединкам против реальных соперников? Здесь всё решают мастерство, расчёт и хладнокровие.\n\n<b>Что ждёт внутри:</b>\n• <b>Покер</b> — живые кэш-столы 5-Max и 9-Max\n• <b>Бура, Шахматы и Шашки</b> — быстрые дуэли 1 на 1\n• <b>Турниры</b> — еженедельные соревнования с призовым фондом\n• <b>Кошелёк TON</b> — быстрое пополнение и вывод средств\n• <b>Бонусы</b> — награды за друзей и еженедельный Cashback\n\n<i>Нажмите кнопку ниже, чтобы открыть приложение и начать игру.</i>"
+	inviteShareText  = "DUEL CLUB — покер 5/9-Max, бура, шахматы и шашки на TON!"
 )
 
 var startPayloadPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -56,19 +64,14 @@ type telegramChat struct {
 	Type string `json:"type"`
 }
 
-type sendMessagePayload struct {
-	ChatID      int64       `json:"chat_id"`
-	Text        string      `json:"text"`
-	ReplyMarkup replyMarkup `json:"reply_markup"`
-}
-
 type replyMarkup struct {
 	InlineKeyboard [][]inlineButton `json:"inline_keyboard"`
 }
 
 type inlineButton struct {
-	Text   string     `json:"text"`
-	WebApp webAppInfo `json:"web_app"`
+	Text   string      `json:"text"`
+	WebApp *webAppInfo `json:"web_app,omitempty"`
+	URL    string      `json:"url,omitempty"`
 }
 
 type webAppInfo struct {
@@ -123,7 +126,7 @@ func (h *Handler) RegisterWebhook(ctx context.Context) error {
 		SecretToken:    h.secret,
 		AllowedUpdates: []string{"message"},
 	}
-	if err := h.postTelegramAPI(ctx, "setWebhook", payload); err != nil {
+	if err := h.postTelegramJSON(ctx, "setWebhook", payload); err != nil {
 		return fmt.Errorf("set telegram webhook: %w", err)
 	}
 	h.logger.Info("telegram_webhook_registered", "url", payload.URL)
@@ -147,7 +150,7 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if update.Message != nil && update.Message.Chat.Type == "private" && update.Message.Chat.ID != 0 {
 		if payload, ok := parseStartCommand(update.Message.Text, h.cfg.BotUsername); ok {
 			sendCtx, cancel := context.WithTimeout(r.Context(), defaultCallLimit)
-			err := h.sendWelcomeMessage(sendCtx, update.Message.Chat.ID, payload)
+			err := h.sendWelcomePhoto(sendCtx, update.Message.Chat.ID, payload)
 			cancel()
 			if err != nil {
 				h.logger.Error("telegram_start_reply_failed", "chat_id", update.Message.Chat.ID, "error", err)
@@ -158,36 +161,73 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) sendWelcomeMessage(ctx context.Context, chatID int64, startPayload string) error {
+func (h *Handler) sendWelcomePhoto(ctx context.Context, chatID int64, startPayload string) error {
 	launchURL := buildLaunchURL(h.cfg.TMAURL, startPayload)
-	msg := sendMessagePayload{
-		ChatID: chatID,
-		Text:   "Duel Club’ga xush kelibsiz!\n\nShashka, Shaxmat, Bura va 5/9-Max Poker o‘yinlarida real raqiblar bilan TON’ga bellashing.",
-		ReplyMarkup: replyMarkup{
-			InlineKeyboard: [][]inlineButton{
+	inviteURL := buildInviteShareURL(h.cfg.BotUsername, h.cfg.TMAURL)
+	markup := replyMarkup{
+		InlineKeyboard: [][]inlineButton{
+			{
 				{
-					{
-						Text:   "O‘yinni boshlash",
-						WebApp: webAppInfo{URL: launchURL},
-					},
+					Text:   "🎮 Открыть Duel Club",
+					WebApp: &webAppInfo{URL: launchURL},
+				},
+			},
+			{
+				{
+					Text: "👥 Пригласить друзей",
+					URL:  inviteURL,
 				},
 			},
 		},
 	}
-	return h.postTelegramAPI(ctx, "sendMessage", msg)
+	markupBytes, err := json.Marshal(markup)
+	if err != nil {
+		return fmt.Errorf("encode reply_markup: %w", err)
+	}
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("chat_id", strconv.FormatInt(chatID, 10)); err != nil {
+		return fmt.Errorf("write chat_id field: %w", err)
+	}
+	if err := writer.WriteField("caption", welcomeCaption); err != nil {
+		return fmt.Errorf("write caption field: %w", err)
+	}
+	if err := writer.WriteField("parse_mode", "HTML"); err != nil {
+		return fmt.Errorf("write parse_mode field: %w", err)
+	}
+	if err := writer.WriteField("reply_markup", string(markupBytes)); err != nil {
+		return fmt.Errorf("write reply_markup field: %w", err)
+	}
+	photoPart, err := writer.CreateFormFile("photo", "start-banner.jpg")
+	if err != nil {
+		return fmt.Errorf("create photo field: %w", err)
+	}
+	if _, err := photoPart.Write(startBannerJPEG); err != nil {
+		return fmt.Errorf("write photo bytes: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("close multipart writer: %w", err)
+	}
+
+	return h.postTelegramRaw(ctx, "sendPhoto", writer.FormDataContentType(), buf.Bytes())
 }
 
-func (h *Handler) postTelegramAPI(ctx context.Context, method string, body any) error {
+func (h *Handler) postTelegramJSON(ctx context.Context, method string, body any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encode %s payload: %w", method, err)
 	}
+	return h.postTelegramRaw(ctx, method, "application/json", encoded)
+}
+
+func (h *Handler) postTelegramRaw(ctx context.Context, method string, contentType string, payload []byte) error {
 	endpoint := fmt.Sprintf("%s/bot%s/%s", h.cfg.APIBaseURL, h.cfg.BotToken, method)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build %s request: %w", method, err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
@@ -243,6 +283,17 @@ func buildLaunchURL(baseURL string, startPayload string) string {
 	query := url.Values{}
 	query.Set("startapp", startPayload)
 	return cleanBase + "?" + query.Encode()
+}
+
+func buildInviteShareURL(botUsername string, tmaURL string) string {
+	target := strings.TrimRight(strings.TrimSpace(tmaURL), "/")
+	if cleanBot := strings.TrimPrefix(strings.TrimSpace(botUsername), "@"); cleanBot != "" {
+		target = "https://t.me/" + cleanBot
+	}
+	query := url.Values{}
+	query.Set("url", target)
+	query.Set("text", inviteShareText)
+	return "https://t.me/share/url?" + query.Encode()
 }
 
 func deriveWebhookSecret(botToken string) string {

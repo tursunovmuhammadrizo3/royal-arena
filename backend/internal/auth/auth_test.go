@@ -276,7 +276,7 @@ func TestAuthIntegrationFlows(t *testing.T) {
 	if meProfile.ID != childAuth.User.ID || meProfile.DisplayName != "Child Player" || meProfile.ELORating != 1200 {
 		t.Fatalf("unexpected me profile: %+v", meProfile)
 	}
-	if meProfile.AcceptedTermsAt != nil || meProfile.AcceptedTermsVersion != "" || meProfile.PreferredLang != "uz" || meProfile.PreferredTheme != "royal_stake" {
+	if meProfile.AcceptedTermsAt != nil || meProfile.AcceptedTermsVersion != "" || meProfile.PreferredLang != "ru" || meProfile.PreferredTheme != "royal_stake" {
 		t.Fatalf("unexpected default consent/preferences: %+v", meProfile)
 	}
 

@@ -35,7 +35,6 @@ import { TonConnectService, isValidTonAddress, shortenMiddle } from '../../core/
 
 type TxFilter = 'all' | 'deposit' | 'withdraw' | 'games' | 'bonuses';
 type TxIconKind = 'in' | 'out' | 'lock' | 'game' | 'bonus';
-type WithdrawRoute = 'auto' | 'manual' | 'none';
 
 interface FilterOption {
   id: TxFilter;
@@ -141,15 +140,6 @@ export class WalletComponent implements OnInit {
   );
 
   readonly minWithdrawText = computed(() => this.session.wallet()?.min_withdraw ?? '2');
-  readonly autoWithdrawLimitText = computed(() => this.session.wallet()?.auto_withdraw_limit ?? '10');
-
-  readonly withdrawRoute = computed<WithdrawRoute>(() => {
-    const amount = this.withdrawAmount().trim();
-    if (!isPositiveTon(amount)) {
-      return 'none';
-    }
-    return compareTon(amount, this.autoWithdrawLimitText()) <= 0 ? 'auto' : 'manual';
-  });
 
   readonly depositValidationError = computed<string>(() => {
     this.i18n.lang();

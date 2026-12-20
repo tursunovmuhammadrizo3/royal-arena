@@ -76,22 +76,22 @@ export class TonConnectService {
         borderRadius: 'm',
         colorsSet: {
           [THEME.DARK]: {
-            accent: '#2AABEE',
-            telegramButton: '#2AABEE',
+            accent: '#1E96FC',
+            telegramButton: '#1E96FC',
             connectButton: {
-              background: '#2AABEE',
+              background: '#1E96FC',
               foreground: '#F8FAFC',
             },
             background: {
-              primary: '#131A26',
-              secondary: '#1A2332',
-              segment: '#0B0F17',
-              tint: '#212C3F',
+              primary: '#11222F',
+              secondary: '#172E3F',
+              segment: '#071017',
+              tint: '#1F3B50',
               qr: '#F8FAFC',
             },
             text: {
               primary: '#F8FAFC',
-              secondary: '#94A3B8',
+              secondary: '#A6B8C7',
             },
           },
         },

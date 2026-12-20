@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,22 +20,22 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
 }
 
-func TestParseStartCommandAndLaunchURL(t *testing.T) {
-	payload, ok := parseStartCommand("/start", "duel_club_bot")
+func TestParseStartCommandAndURLs(t *testing.T) {
+	payload, ok := parseStartCommand("/start", "duelclub_bot")
 	if !ok || payload != "" {
 		t.Fatalf("expected plain /start match, got ok=%v payload=%q", ok, payload)
 	}
 
-	payload, ok = parseStartCommand("/start@duel_club_bot ref_42", "duel_club_bot")
+	payload, ok = parseStartCommand("/start@duelclub_bot ref_42", "duelclub_bot")
 	if !ok || payload != "ref_42" {
 		t.Fatalf("expected ref_42 payload, got ok=%v payload=%q", ok, payload)
 	}
 
-	if _, ok := parseStartCommand("/start@other_bot ref_42", "duel_club_bot"); ok {
+	if _, ok := parseStartCommand("/start@other_bot ref_42", "duelclub_bot"); ok {
 		t.Fatalf("expected mismatched bot username ignored")
 	}
 
-	if _, ok := parseStartCommand("/help", "duel_club_bot"); ok {
+	if _, ok := parseStartCommand("/help", "duelclub_bot"); ok {
 		t.Fatalf("expected non-start command ignored")
 	}
 
@@ -43,16 +45,29 @@ func TestParseStartCommandAndLaunchURL(t *testing.T) {
 	if got := buildLaunchURL("https://duel-club.pages.dev/", ""); got != "https://duel-club.pages.dev" {
 		t.Fatalf("unexpected plain launch URL: %q", got)
 	}
+
+	share := buildInviteShareURL("duelclub_bot", "https://duel-club.pages.dev")
+	if !strings.HasPrefix(share, "https://t.me/share/url?") || !strings.Contains(share, "duelclub_bot") {
+		t.Fatalf("unexpected invite share URL: %q", share)
+	}
 }
 
-func TestWebhookSecurityAndStartReply(t *testing.T) {
-	var sent sendMessagePayload
-	var webhookSet setWebhookPayload
+func TestWebhookSecurityAndStartPhotoReply(t *testing.T) {
+	if len(startBannerJPEG) == 0 {
+		t.Fatalf("expected embedded start banner image")
+	}
+
+	var (
+		webhookSet   setWebhookPayload
+		photoFields  = make(map[string]string)
+		photoLen     int
+		calledMethod string
+	)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewHandler(Config{
 		BotToken:    "123456:test-token",
-		BotUsername: "duel_club_bot",
+		BotUsername: "duelclub_bot",
 		TMAURL:      "https://duel-club.pages.dev/",
 		PublicURL:   "https://royal-arena-noho.onrender.com/",
 		APIBaseURL:  "https://mock-telegram.local",
@@ -60,10 +75,30 @@ func TestWebhookSecurityAndStartReply(t *testing.T) {
 	h.httpClient = &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			switch {
-			case strings.HasSuffix(req.URL.Path, "/sendMessage"):
-				_ = json.NewDecoder(req.Body).Decode(&sent)
 			case strings.HasSuffix(req.URL.Path, "/setWebhook"):
 				_ = json.NewDecoder(req.Body).Decode(&webhookSet)
+			case strings.HasSuffix(req.URL.Path, "/sendPhoto"):
+				calledMethod = "sendPhoto"
+				_, params, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
+				if err != nil {
+					t.Fatalf("parse content-type: %v", err)
+				}
+				mr := multipart.NewReader(req.Body, params["boundary"])
+				for {
+					part, err := mr.NextPart()
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						t.Fatalf("read multipart part: %v", err)
+					}
+					data, _ := io.ReadAll(part)
+					if part.FormName() == "photo" {
+						photoLen = len(data)
+					} else {
+						photoFields[part.FormName()] = string(data)
+					}
+				}
 			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -97,13 +132,29 @@ func TestWebhookSecurityAndStartReply(t *testing.T) {
 	if okRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid webhook, got %d", okRec.Code)
 	}
-	if sent.ChatID != 99 {
-		t.Fatalf("expected chat_id 99, got %d", sent.ChatID)
+	if calledMethod != "sendPhoto" || photoLen != len(startBannerJPEG) {
+		t.Fatalf("expected sendPhoto with embedded banner (%d bytes), got method=%s len=%d", len(startBannerJPEG), calledMethod, photoLen)
 	}
-	if !strings.Contains(sent.Text, "Duel Club") {
-		t.Fatalf("expected Duel Club welcome message, got %q", sent.Text)
+	if photoFields["chat_id"] != "99" || photoFields["parse_mode"] != "HTML" {
+		t.Fatalf("unexpected sendPhoto fields: %+v", photoFields)
 	}
-	if got := sent.ReplyMarkup.InlineKeyboard[0][0].WebApp.URL; got != "https://duel-club.pages.dev?startapp=join_ABCD12" {
-		t.Fatalf("unexpected web_app button URL: %q", got)
+	if !strings.Contains(photoFields["caption"], "Добро пожаловать в DUEL CLUB!") {
+		t.Fatalf("unexpected caption: %q", photoFields["caption"])
+	}
+
+	var markup replyMarkup
+	if err := json.Unmarshal([]byte(photoFields["reply_markup"]), &markup); err != nil {
+		t.Fatalf("decode reply_markup: %v", err)
+	}
+	if len(markup.InlineKeyboard) != 2 {
+		t.Fatalf("expected 2 inline button rows, got %d", len(markup.InlineKeyboard))
+	}
+	openBtn := markup.InlineKeyboard[0][0]
+	if openBtn.Text != "🎮 Открыть Duel Club" || openBtn.WebApp == nil || openBtn.WebApp.URL != "https://duel-club.pages.dev?startapp=join_ABCD12" {
+		t.Fatalf("unexpected open button: %+v", openBtn)
+	}
+	inviteBtn := markup.InlineKeyboard[1][0]
+	if inviteBtn.Text != "👥 Пригласить друзей" || !strings.HasPrefix(inviteBtn.URL, "https://t.me/share/url?") {
+		t.Fatalf("unexpected invite button: %+v", inviteBtn)
 	}
 }
