@@ -39,7 +39,7 @@ func NewHotWalletSender(ctx context.Context, liteConfigURL string, mnemonic stri
 	}
 
 	api := ton.NewAPIClient(pool)
-	w, err := tonwallet.FromSeed(api, seedWords, tonwallet.V4R2)
+	w, err := walletFromSeedWords(api, seedWords)
 	if err != nil {
 		pool.Stop()
 		return nil, fmt.Errorf("init hot wallet from seed: %w", err)
@@ -50,6 +50,18 @@ func NewHotWalletSender(ctx context.Context, liteConfigURL string, mnemonic stri
 		api:    api,
 		wallet: w,
 	}, nil
+}
+
+func walletFromSeedWords(api tonwallet.TonAPI, seedWords []string) (*tonwallet.Wallet, error) {
+	w, err := tonwallet.FromSeedWithOptions(api, seedWords, tonwallet.V4R2)
+	if err == nil {
+		return w, nil
+	}
+	bipW, bipErr := tonwallet.FromSeedWithOptions(api, seedWords, tonwallet.V4R2, tonwallet.WithBIP39(true))
+	if bipErr == nil {
+		return bipW, nil
+	}
+	return nil, err
 }
 
 func (s *HotWalletSender) GetBalance(ctx context.Context) (decimal.Decimal, error) {

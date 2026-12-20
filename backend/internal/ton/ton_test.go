@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	tonwallet "github.com/xssnick/tonutils-go/ton/wallet"
 
 	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/db"
@@ -344,5 +345,21 @@ func TestTonCenterClientFetchTransactions(t *testing.T) {
 	}
 	if txs[1].Hash != "def456" || txs[1].Memo != "dep_55" {
 		t.Fatalf("unexpected second tx: %+v", txs[1])
+	}
+}
+
+func TestWalletFromSeedWordsSupportsTONAndBIP39(t *testing.T) {
+	tonSeed := tonwallet.NewSeed()
+	if w, err := walletFromSeedWords(nil, tonSeed); err != nil || w == nil {
+		t.Fatalf("expected 24-word TON seed to succeed, got err=%v", err)
+	}
+
+	bip39Seed := strings.Fields("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about")
+	if w, err := walletFromSeedWords(nil, bip39Seed); err != nil || w == nil {
+		t.Fatalf("expected 12-word BIP39 seed to succeed, got err=%v", err)
+	}
+
+	if _, err := walletFromSeedWords(nil, []string{"invalid", "seed", "words"}); err == nil {
+		t.Fatalf("expected error for invalid seed")
 	}
 }
