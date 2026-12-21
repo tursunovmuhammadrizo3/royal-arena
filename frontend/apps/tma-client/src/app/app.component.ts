@@ -136,6 +136,7 @@ interface BalanceDeltaToast {
             <header class="top-header">
               <a routerLink="/lobby" class="brand-cluster" (click)="onTabTap()">
                 <span class="brand-name">{{ 'brand.name' | t }}</span>
+                <img class="brand-wolf" src="/wolf-mark.png" alt="" aria-hidden="true" />
               </a>
 
               <div class="wallet-cluster">
@@ -441,6 +442,7 @@ interface BalanceDeltaToast {
       min-width: 0;
       display: flex;
       align-items: center;
+      gap: 8px;
       text-decoration: none;
       color: inherit;
     }
@@ -452,6 +454,14 @@ interface BalanceDeltaToast {
       line-height: 1;
       letter-spacing: -0.04em;
       white-space: nowrap;
+    }
+
+    .brand-wolf {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex-shrink: 0;
     }
 
     .wallet-cluster {

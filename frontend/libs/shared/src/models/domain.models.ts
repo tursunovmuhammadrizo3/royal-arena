@@ -128,6 +128,20 @@ export interface ReferralStats {
   total_earned: string;
 }
 
+export interface ReferralInvite {
+  display_name: string;
+  username: string;
+  joined_at: string;
+  has_deposited: boolean;
+}
+
+export interface ReferralInvitesResponse {
+  items: ReferralInvite[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface CashbackEntry {
   id: number;
   week_start: string;

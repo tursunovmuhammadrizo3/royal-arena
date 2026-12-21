@@ -145,7 +145,7 @@ func TestMarketingIntegration(t *testing.T) {
 	idleInviteID := createUser(&referrerID, false)
 	winnerID := createUser(nil, false)
 	pokerOnlyID := createUser(nil, false)
-	botID := createUser(nil, true)
+	botID := createUser(&referrerID, true)
 
 	userIDs := []int64{referrerID, depositorID, idleInviteID, winnerID, pokerOnlyID, botID}
 
@@ -237,6 +237,22 @@ func TestMarketingIntegration(t *testing.T) {
 	}
 	if stats.TotalEarned != "0.300000000" {
 		t.Fatalf("expected total_earned 0.300000000, got %s", stats.TotalEarned)
+	}
+	invites, err := marketingSvc.ListReferralInvites(ctx, referrerID, 20, 0)
+	if err != nil {
+		t.Fatalf("list referral invites: %v", err)
+	}
+	if invites.Total != 2 || len(invites.Items) != 2 {
+		t.Fatalf("expected 2 real referral invites, got total=%d items=%d", invites.Total, len(invites.Items))
+	}
+	depositedInvites := 0
+	for _, invite := range invites.Items {
+		if invite.HasDeposited {
+			depositedInvites++
+		}
+	}
+	if depositedInvites != 1 {
+		t.Fatalf("expected 1 depositor in referral list, got %d", depositedInvites)
 	}
 
 	var gameID int16

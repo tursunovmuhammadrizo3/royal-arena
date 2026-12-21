@@ -3,6 +3,8 @@ import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular
 import { firstValueFrom } from 'rxjs';
 import {
   ApiService,
+  ReferralInvite,
+  ReferralInvitesResponse,
   ReferralStats,
   SkeletonComponent,
   ToastService,
@@ -109,6 +111,60 @@ import { TelegramService } from '../../core/telegram.service';
           <span class="kpi-value kpi-emerald num">{{ stats()?.total_earned | ton }} TON</span>
         </div>
       </div>
+
+      <article class="card ref-invite-card">
+        <div class="invite-heading">
+          <h2 class="sec-title">{{ 'referral.invites_title' | t }}</h2>
+          <span class="invite-total num">{{ inviteTotal() }}</span>
+        </div>
+        @if (loadingInvites() && invitees().length === 0) {
+          <app-skeleton variant="tx-row" [count]="3" />
+        } @else if (inviteListError() && invitees().length === 0) {
+          <p class="empty-msg">{{ 'referral.invites_error' | t }}</p>
+          <button type="button" class="btn btn-secondary invites-more" (click)="retryInvites()">
+            {{ 'referral.invites_retry' | t }}
+          </button>
+        } @else if (invitees().length === 0) {
+          <p class="empty-msg">{{ 'referral.invites_empty' | t }}</p>
+        } @else {
+          <div class="invite-list">
+            @for (invite of invitees(); track $index) {
+              <div class="invite-row">
+                <span class="invite-avatar" aria-hidden="true">
+                  {{ (invite.display_name || invite.username || 'D').charAt(0).toUpperCase() }}
+                </span>
+                <div class="invite-meta">
+                  <span class="invite-name">{{ invite.display_name || (invite.username ? '@' + invite.username : 'Foydalanuvchi') }}</span>
+                  @if (invite.username && invite.display_name) {
+                    <span class="invite-handle">&#64;{{ invite.username }}</span>
+                  }
+                </div>
+                <div class="invite-details">
+                  <span class="invite-status" [class.invite-status-deposited]="invite.has_deposited">
+                    {{ (invite.has_deposited ? 'referral.invite_deposited' : 'referral.invite_pending') | t }}
+                  </span>
+                  <span class="invite-date num">{{ invite.joined_at | date: 'dd.MM.yyyy' }}</span>
+                </div>
+              </div>
+            }
+          </div>
+          @if (inviteListError()) {
+            <p class="empty-msg">{{ 'referral.invites_error' | t }}</p>
+            <button type="button" class="btn btn-secondary invites-more" (click)="retryInvites()">
+              {{ 'referral.invites_retry' | t }}
+            </button>
+          } @else if (hasMoreInvites()) {
+            <button
+              type="button"
+              class="btn btn-secondary invites-more"
+              [disabled]="loadingMoreInvites()"
+              (click)="loadMoreInvites()"
+            >
+              {{ (loadingMoreInvites() ? 'referral.invites_loading_more' : 'referral.invites_load_more') | t }}
+            </button>
+          }
+        }
+      </article>
 
       <article class="card ref-steps-card">
         <h2 class="sec-title">{{ 'referral.how_title' | t }}</h2>
@@ -317,6 +373,113 @@ import { TelegramService } from '../../core/telegram.service';
       font-size: 13px;
     }
 
+    .ref-invite-card {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .invite-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .invite-total {
+      min-width: 26px;
+      padding: 4px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-violet-bg);
+      color: #C4B5FD;
+      font-size: 11px;
+      font-weight: 800;
+      text-align: center;
+    }
+
+    .invite-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .invite-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .invite-row:last-child {
+      border-bottom: none;
+    }
+
+    .invite-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: var(--accent-violet-bg);
+      color: #C4B5FD;
+      font-size: 13px;
+      font-weight: 900;
+    }
+
+    .invite-meta {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .invite-name {
+      overflow: hidden;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 800;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .invite-handle,
+    .invite-date {
+      color: var(--text-muted);
+      font-size: 10px;
+    }
+
+    .invite-details {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .invite-status {
+      padding: 4px 7px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-gold-bg);
+      color: var(--accent-gold);
+      font-size: 9px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .invite-status-deposited {
+      background: var(--accent-emerald-bg);
+      color: var(--accent-emerald);
+    }
+
+    .invites-more {
+      width: 100%;
+      min-height: 38px;
+    }
+
     .sec-title {
       margin: 0;
       font-size: 14px;
@@ -461,8 +624,14 @@ export class ReferralComponent implements OnInit, OnDestroy {
 
   readonly stats = signal<ReferralStats | null>(null);
   readonly earnings = signal<Transaction[]>([]);
+  readonly invitees = signal<ReferralInvite[]>([]);
+  readonly inviteTotal = signal<number>(0);
   readonly loading = signal<boolean>(true);
+  readonly loadingInvites = signal<boolean>(true);
+  readonly loadingMoreInvites = signal<boolean>(false);
+  readonly inviteListError = signal<boolean>(false);
   readonly copied = signal<boolean>(false);
+  readonly hasMoreInvites = computed(() => this.invitees().length < this.inviteTotal());
 
   readonly pctDisplay = computed(() => {
     const raw = (this.stats()?.referral_pct ?? '2').trim();
@@ -516,10 +685,29 @@ export class ReferralComponent implements OnInit, OnDestroy {
     this.telegram.shareLink(this.effectiveLink(), this.i18n.t('profile.share_text'));
   }
 
+  async retryInvites(): Promise<void> {
+    try {
+      await this.fetchInvitePage(0, false);
+    } catch {
+      this.toast.error(this.i18n.t('referral.invites_error'));
+    }
+  }
+
+  async loadMoreInvites(): Promise<void> {
+    if (this.loadingMoreInvites() || !this.hasMoreInvites()) {
+      return;
+    }
+    try {
+      await this.fetchInvitePage(this.invitees().length, true);
+    } catch {
+      this.toast.error(this.i18n.t('referral.invites_error'));
+    }
+  }
+
   private async loadData(): Promise<void> {
     this.loading.set(true);
     try {
-      const [statsRes, txRes] = await Promise.allSettled([
+      const [statsRes, txRes, invitesRes] = await Promise.allSettled([
         firstValueFrom(this.api.get<ReferralStats>('/api/v1/referrals/stats')),
         firstValueFrom(
           this.api.get<TransactionsResponse>('/api/v1/wallet/transactions', {
@@ -528,6 +716,7 @@ export class ReferralComponent implements OnInit, OnDestroy {
             offset: 0,
           }),
         ),
+        this.fetchInvitePage(0, false),
       ]);
       if (statsRes.status === 'fulfilled') {
         this.stats.set(statsRes.value);
@@ -535,8 +724,36 @@ export class ReferralComponent implements OnInit, OnDestroy {
       if (txRes.status === 'fulfilled') {
         this.earnings.set(txRes.value.items ?? []);
       }
+      if (invitesRes.status === 'rejected') {
+        this.toast.error(this.i18n.t('referral.invites_error'));
+      }
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  private async fetchInvitePage(offset: number, append: boolean): Promise<void> {
+    if (append) {
+      this.loadingMoreInvites.set(true);
+    } else {
+      this.loadingInvites.set(true);
+    }
+    try {
+      const response = await firstValueFrom(
+        this.api.get<ReferralInvitesResponse>('/api/v1/referrals/invites', {
+          limit: 20,
+          offset,
+        }),
+      );
+      this.invitees.update((current) => append ? [...current, ...response.items] : response.items);
+      this.inviteTotal.set(response.total);
+      this.inviteListError.set(false);
+    } catch (error) {
+      this.inviteListError.set(true);
+      throw error;
+    } finally {
+      this.loadingInvites.set(false);
+      this.loadingMoreInvites.set(false);
     }
   }
 }
