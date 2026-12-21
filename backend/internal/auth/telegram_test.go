@@ -217,6 +217,20 @@ func TestParseReferrerID(t *testing.T) {
 	}
 }
 
+func TestParseReferrerCode(t *testing.T) {
+	if got := parseReferrerCode("ref_K7X9M2PQ"); got != "K7X9M2PQ" {
+		t.Fatalf("expected K7X9M2PQ, got %q", got)
+	}
+	if got := parseReferrerCode("ref_k7x9m2pq"); got != "K7X9M2PQ" {
+		t.Fatalf("expected normalized public code, got %q", got)
+	}
+	for _, invalid := range []string{"ref_123", "ref_K7X9M2P0", "ref_K7X9M2P", "join_K7X9M2PQ"} {
+		if got := parseReferrerCode(invalid); got != "" {
+			t.Fatalf("expected empty for %q, got %q", invalid, got)
+		}
+	}
+}
+
 func TestBuildDisplayName(t *testing.T) {
 	if got := buildDisplayName(" Ali ", " Valiyev "); got != "Ali Valiyev" {
 		t.Fatalf("unexpected combined name: %q", got)

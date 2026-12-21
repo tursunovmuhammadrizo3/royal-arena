@@ -65,6 +65,7 @@ type Service struct {
 
 type PlayerProfile struct {
 	ID                   int64      `json:"id"`
+	PublicCode           string     `json:"public_code"`
 	Username             string     `json:"username"`
 	DisplayName          string     `json:"display_name"`
 	ELORating            int        `json:"elo_rating"`
@@ -137,10 +138,11 @@ func (s *Service) AuthenticateDev(ctx context.Context, telegramID int64, rawUser
 	}
 	startParam := strings.TrimSpace(rawStartParam)
 	return s.loginOrCreateTelegramUser(ctx, telegramPayload{
-		TelegramID: telegramID,
-		Username:   strings.TrimSpace(rawUsername),
-		StartParam: startParam,
-		ReferrerID: parseReferrerID(startParam),
+		TelegramID:   telegramID,
+		Username:     strings.TrimSpace(rawUsername),
+		StartParam:   startParam,
+		ReferrerID:   parseReferrerID(startParam),
+		ReferrerCode: parseReferrerCode(startParam),
 	}, s.now())
 }
 
@@ -162,7 +164,7 @@ func (s *Service) loginOrCreateTelegramUser(ctx context.Context, payload telegra
 
 	userRow, err := findTelegramUser(ctx, tx, providerUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		userRow, err = createTelegramUser(ctx, tx, providerUID, payload.Username, payload.DisplayName, payload.ReferrerID)
+		userRow, err = createTelegramUser(ctx, tx, providerUID, payload.Username, payload.DisplayName, payload.ReferrerID, payload.ReferrerCode)
 		if err != nil {
 			return TelegramAuthResult{}, err
 		}
@@ -178,7 +180,7 @@ func (s *Service) loginOrCreateTelegramUser(ctx context.Context, payload telegra
 		return TelegramAuthResult{}, fmt.Errorf("commit telegram auth transaction: %w", err)
 	}
 
-	userRow.profile.ReferralLink = BuildReferralLink(s.cfg.TelegramBotUsername, userRow.profile.ID)
+	userRow.profile.ReferralLink = BuildReferralLink(s.cfg.TelegramBotUsername, userRow.profile.PublicCode)
 
 	token, err := signToken(s.cfg.JWTSecret, userRow.profile.ID, userRow.role, tokenTypePlayer, s.cfg.JWTTTL, now)
 	if err != nil {
@@ -264,7 +266,7 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 	)
 
 	err := s.pool.QueryRow(ctx, `
-		SELECT u.id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.is_blocked,
+		SELECT u.id, u.public_code, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.is_blocked,
 		       u.accepted_terms_at, COALESCE(u.accepted_terms_version, ''),
 		       COALESCE(NULLIF(u.preferred_lang, ''), 'ru'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
 		       w.balance::text, w.locked_balance::text, w.wager_remaining::text
@@ -273,6 +275,7 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 		WHERE u.id = $1
 	`, userID).Scan(
 		&profile.ID,
+		&profile.PublicCode,
 		&profile.Username,
 		&profile.DisplayName,
 		&profile.ELORating,
@@ -298,7 +301,7 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 	if err := assignFormattedBalances(&profile, balStr, lockedStr, wagerStr); err != nil {
 		return PlayerProfile{}, err
 	}
-	profile.ReferralLink = BuildReferralLink(s.cfg.TelegramBotUsername, profile.ID)
+	profile.ReferralLink = BuildReferralLink(s.cfg.TelegramBotUsername, profile.PublicCode)
 	return profile, nil
 }
 
@@ -385,7 +388,7 @@ func findTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string) (teleg
 		wagerStr  string
 	)
 	err := tx.QueryRow(ctx, `
-		SELECT u.id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.role, u.is_blocked,
+		SELECT u.id, u.public_code, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.role, u.is_blocked,
 		       u.accepted_terms_at, COALESCE(u.accepted_terms_version, ''),
 		       COALESCE(NULLIF(u.preferred_lang, ''), 'ru'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
 		       w.balance::text, w.locked_balance::text, w.wager_remaining::text
@@ -395,6 +398,7 @@ func findTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string) (teleg
 		WHERE ui.provider = $1 AND ui.provider_uid = $2
 	`, providerTelegram, providerUID).Scan(
 		&row.profile.ID,
+		&row.profile.PublicCode,
 		&row.profile.Username,
 		&row.profile.DisplayName,
 		&row.profile.ELORating,
@@ -418,24 +422,37 @@ func findTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string) (teleg
 	return row, nil
 }
 
-func createTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string, rawUsername string, displayName string, referrerID *int64) (telegramUserRow, error) {
+func createTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string, rawUsername string, displayName string, referrerID *int64, referrerCode string) (telegramUserRow, error) {
 	usernamePtr, err := pickAvailableUsername(ctx, tx, rawUsername)
 	if err != nil {
 		return telegramUserRow{}, err
 	}
 
+	publicCode, err := GenerateUniquePublicCode(ctx, tx)
+	if err != nil {
+		return telegramUserRow{}, err
+	}
 	var (
 		userID    int64
 		eloRating int
 	)
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO users (username, display_name, role)
-		VALUES ($1, $2, $3)
+		INSERT INTO users (public_code, username, display_name, role)
+		VALUES ($1, $2, $3, $4)
 		RETURNING id, elo_rating
-	`, usernamePtr, displayName, rolePlayer).Scan(&userID, &eloRating); err != nil {
+	`, publicCode, usernamePtr, displayName, rolePlayer).Scan(&userID, &eloRating); err != nil {
 		return telegramUserRow{}, fmt.Errorf("insert user: %w", err)
 	}
 
+	if referrerCode != "" {
+		var resolvedID int64
+		err := tx.QueryRow(ctx, "SELECT id FROM users WHERE public_code = $1 AND is_bot = FALSE", referrerCode).Scan(&resolvedID)
+		if err == nil {
+			referrerID = &resolvedID
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return telegramUserRow{}, fmt.Errorf("check referrer public code: %w", err)
+		}
+	}
 	if referrerID != nil && *referrerID != userID {
 		var exists bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND is_bot = FALSE)", *referrerID).Scan(&exists); err != nil {
@@ -462,6 +479,7 @@ func createTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string, rawU
 		wagerStr  string
 	)
 	row.profile.ID = userID
+	row.profile.PublicCode = publicCode
 	row.profile.DisplayName = displayName
 	row.profile.ELORating = eloRating
 	row.profile.PreferredLang = defaultLang
@@ -485,12 +503,13 @@ func createTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string, rawU
 	return row, nil
 }
 
-func BuildReferralLink(botUsername string, userID int64) string {
+func BuildReferralLink(botUsername string, publicCode string) string {
 	username := strings.TrimPrefix(strings.TrimSpace(botUsername), "@")
-	if username == "" || userID <= 0 {
+	code, ok := normalizePublicCode(publicCode)
+	if username == "" || !ok {
 		return ""
 	}
-	return fmt.Sprintf("https://t.me/%s?startapp=ref_%d", username, userID)
+	return fmt.Sprintf("https://t.me/%s?startapp=ref_%s", username, code)
 }
 
 func assignFormattedBalances(profile *PlayerProfile, balStr string, lockedStr string, wagerStr string) error {

@@ -54,12 +54,16 @@ func SeedAdmin(ctx context.Context, pool *pgxpool.Pool, rawEmail string, passwor
 		return err
 	}
 
+	publicCode, err := GenerateUniquePublicCode(ctx, tx)
+	if err != nil {
+		return err
+	}
 	var adminID int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO users (username, role)
-		VALUES ($1, $2)
+		INSERT INTO users (public_code, username, role)
+		VALUES ($1, $2, $3)
 		RETURNING id
-	`, usernamePtr, roleAdmin).Scan(&adminID); err != nil {
+	`, publicCode, usernamePtr, roleAdmin).Scan(&adminID); err != nil {
 		return fmt.Errorf("insert admin user: %w", err)
 	}
 

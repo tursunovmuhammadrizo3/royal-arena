@@ -11,6 +11,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"pvp-platform/backend/internal/auth"
 	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/games/bura"
@@ -202,7 +203,11 @@ func TestTournamentIntegration(t *testing.T) {
 
 	createFundedUser := func(amount string) int64 {
 		var uid int64
-		if err := pool.QueryRow(ctx, "INSERT INTO users (role) VALUES ('player') RETURNING id").Scan(&uid); err != nil {
+		publicCode, err := auth.GeneratePublicCode()
+		if err != nil {
+			t.Fatalf("generate public code: %v", err)
+		}
+		if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, role) VALUES ($1, 'player') RETURNING id", publicCode).Scan(&uid); err != nil {
 			t.Fatalf("insert user: %v", err)
 		}
 		if _, err := pool.Exec(ctx, "INSERT INTO wallets (user_id, balance) VALUES ($1, $2)", uid, amount); err != nil {

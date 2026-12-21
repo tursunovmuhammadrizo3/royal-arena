@@ -478,7 +478,8 @@ export class ReferralComponent implements OnInit, OnDestroy {
     if (profileLink) {
       return profileLink;
     }
-    return `https://t.me/${environment.botUsername}?startapp=ref_${this.session.user()?.id ?? 0}`;
+    const publicCode = this.session.user()?.public_code;
+    return publicCode ? `https://t.me/${environment.botUsername}?startapp=ref_${publicCode}` : '';
   });
 
   ngOnInit(): void {

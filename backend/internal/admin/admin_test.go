@@ -368,13 +368,25 @@ func TestAdminIntegrationFlows(t *testing.T) {
 
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	var adminID, playerID, botID int64
-	if err := pool.QueryRow(ctx, "INSERT INTO users (username, role) VALUES ($1, 'admin') RETURNING id", "adm_"+suffix).Scan(&adminID); err != nil {
+	adminCode, err := auth.GeneratePublicCode()
+	if err != nil {
+		t.Fatalf("generate admin public code: %v", err)
+	}
+	playerCode, err := auth.GeneratePublicCode()
+	if err != nil {
+		t.Fatalf("generate player public code: %v", err)
+	}
+	botCode, err := auth.GeneratePublicCode()
+	if err != nil {
+		t.Fatalf("generate bot public code: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, username, role) VALUES ($1, $2, 'admin') RETURNING id", adminCode, "adm_"+suffix).Scan(&adminID); err != nil {
 		t.Fatalf("insert admin user: %v", err)
 	}
-	if err := pool.QueryRow(ctx, "INSERT INTO users (username, display_name, role, is_bot) VALUES ($1, $2, 'player', FALSE) RETURNING id", "pl_"+suffix, "Ali%Test_"+suffix).Scan(&playerID); err != nil {
+	if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, username, display_name, role, is_bot) VALUES ($1, $2, $3, 'player', FALSE) RETURNING id", playerCode, "pl_"+suffix, "Ali%Test_"+suffix).Scan(&playerID); err != nil {
 		t.Fatalf("insert player user: %v", err)
 	}
-	if err := pool.QueryRow(ctx, "INSERT INTO users (username, role, is_bot) VALUES ($1, 'player', TRUE) RETURNING id", "bot_"+suffix).Scan(&botID); err != nil {
+	if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, username, role, is_bot) VALUES ($1, $2, 'player', TRUE) RETURNING id", botCode, "bot_"+suffix).Scan(&botID); err != nil {
 		t.Fatalf("insert bot user: %v", err)
 	}
 	for _, uid := range []int64{adminID, playerID, botID} {

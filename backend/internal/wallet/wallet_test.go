@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"pvp-platform/backend/internal/auth"
+
 	"pvp-platform/backend/internal/db"
 )
 
@@ -463,8 +465,12 @@ func setupWalletTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 
 func createWalletTestUser(t *testing.T, ctx context.Context, pool *pgxpool.Pool) int64 {
 	t.Helper()
+	publicCode, err := auth.GeneratePublicCode()
+	if err != nil {
+		t.Fatalf("generate public code: %v", err)
+	}
 	var userID int64
-	if err := pool.QueryRow(ctx, "INSERT INTO users (role) VALUES ('player') RETURNING id").Scan(&userID); err != nil {
+	if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, role) VALUES ($1, 'player') RETURNING id", publicCode).Scan(&userID); err != nil {
 		t.Fatalf("insert test user: %v", err)
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO wallets (user_id) VALUES ($1)", userID); err != nil {

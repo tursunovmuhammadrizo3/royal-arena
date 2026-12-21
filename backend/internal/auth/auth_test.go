@@ -146,17 +146,17 @@ func TestMeEndpointRequiresBearerToken(t *testing.T) {
 }
 
 func TestBuildReferralLinkAndFormatMoney(t *testing.T) {
-	if got := BuildReferralLink("pvp_games_bot", 42); got != "https://t.me/pvp_games_bot?startapp=ref_42" {
+	if got := BuildReferralLink("pvp_games_bot", "K7X9M2PQ"); got != "https://t.me/pvp_games_bot?startapp=ref_K7X9M2PQ" {
 		t.Fatalf("unexpected referral link: %q", got)
 	}
-	if got := BuildReferralLink(" @pvp_games_bot ", 7); got != "https://t.me/pvp_games_bot?startapp=ref_7" {
+	if got := BuildReferralLink(" @pvp_games_bot ", "K7X9M2PQ"); got != "https://t.me/pvp_games_bot?startapp=ref_K7X9M2PQ" {
 		t.Fatalf("unexpected normalized referral link: %q", got)
 	}
-	if got := BuildReferralLink("", 7); got != "" {
+	if got := BuildReferralLink("", "K7X9M2PQ"); got != "" {
 		t.Fatalf("expected empty referral link without bot username, got %q", got)
 	}
-	if got := BuildReferralLink("pvp_games_bot", 0); got != "" {
-		t.Fatalf("expected empty referral link for non-positive user id, got %q", got)
+	if got := BuildReferralLink("pvp_games_bot", "K7X9M2P0"); got != "" {
+		t.Fatalf("expected empty referral link for invalid public code, got %q", got)
 	}
 
 	formatted, err := formatMoney("12.5")
@@ -168,6 +168,19 @@ func TestBuildReferralLinkAndFormatMoney(t *testing.T) {
 	}
 	if _, err := formatMoney("not-a-number"); err == nil {
 		t.Fatalf("expected error for invalid decimal")
+	}
+}
+
+func TestGeneratePublicCode(t *testing.T) {
+	code, err := GeneratePublicCode()
+	if err != nil {
+		t.Fatalf("generate public code: %v", err)
+	}
+	if _, ok := normalizePublicCode(code); !ok {
+		t.Fatalf("generated invalid public code %q", code)
+	}
+	if strings.ContainsAny(code, "0O1I") {
+		t.Fatalf("generated confusing public code %q", code)
 	}
 }
 
@@ -239,14 +252,14 @@ func TestAuthIntegrationFlows(t *testing.T) {
 	if refAuth.User.Balance != "0.000000000" {
 		t.Fatalf("expected initial balance 0.000000000, got %q", refAuth.User.Balance)
 	}
-	if refAuth.User.ReferralLink != "https://t.me/test_pvp_bot?startapp=ref_"+strconv.FormatInt(refAuth.User.ID, 10) {
+	if refAuth.User.PublicCode == "" || refAuth.User.ReferralLink != "https://t.me/test_pvp_bot?startapp=ref_"+refAuth.User.PublicCode {
 		t.Fatalf("unexpected referral link: %q", refAuth.User.ReferralLink)
 	}
 
 	childUserJSON, _ := json.Marshal(telegramUser{ID: childTgID, Username: "ch_" + strconv.FormatInt(childTgID, 10), FirstName: "Child", LastName: "Player"})
 	childInit := buildSignedInitData(botToken, map[string]string{
 		"auth_date":   strconv.FormatInt(now.Unix(), 10),
-		"start_param": "ref_" + strconv.FormatInt(refAuth.User.ID, 10),
+		"start_param": "ref_" + refAuth.User.PublicCode,
 		"user":        string(childUserJSON),
 	})
 	childAuth, err := service.AuthenticateTelegram(ctx, childInit)
@@ -260,6 +273,9 @@ func TestAuthIntegrationFlows(t *testing.T) {
 	}
 	if storedReferrer == nil || *storedReferrer != refAuth.User.ID {
 		t.Fatalf("expected referrer_id %d, got %v", refAuth.User.ID, storedReferrer)
+	}
+	if _, ok := normalizePublicCode(refAuth.User.PublicCode); !ok {
+		t.Fatalf("invalid public code: %q", refAuth.User.PublicCode)
 	}
 
 	meReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)

@@ -19,6 +19,7 @@ import (
 	"github.com/shopspring/decimal"
 	tonwallet "github.com/xssnick/tonutils-go/ton/wallet"
 
+	"pvp-platform/backend/internal/auth"
 	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/wallet"
@@ -44,6 +45,20 @@ func TestParseDepositMemo(t *testing.T) {
 	for _, invalid := range []string{"", "dep_", "dep_0", "dep_-5", "dep_abc", "ref_42", "dep_42_extra"} {
 		if got, ok := parseDepositMemo(invalid); ok {
 			t.Fatalf("expected rejection for %q, got (%d, %v)", invalid, got, ok)
+		}
+	}
+}
+
+func TestParseDepositPublicCode(t *testing.T) {
+	if got, ok := parseDepositPublicCode("dep_K7X9M2PQ"); !ok || got != "K7X9M2PQ" {
+		t.Fatalf("expected K7X9M2PQ, got (%q, %v)", got, ok)
+	}
+	if got, ok := parseDepositPublicCode(" dep_k7x9m2pq "); !ok || got != "K7X9M2PQ" {
+		t.Fatalf("expected normalized code, got (%q, %v)", got, ok)
+	}
+	for _, invalid := range []string{"dep_123", "dep_K7X9M2P0", "dep_K7X9M2P", "ref_K7X9M2PQ"} {
+		if got, ok := parseDepositPublicCode(invalid); ok {
+			t.Fatalf("expected rejection for %q, got (%q, %v)", invalid, got, ok)
 		}
 	}
 }
@@ -179,7 +194,11 @@ func TestTonPollerDepositWithdrawAndSweep(t *testing.T) {
 	}
 
 	var userID int64
-	if err := pool.QueryRow(ctx, "INSERT INTO users (role) VALUES ('player') RETURNING id").Scan(&userID); err != nil {
+	publicCode, err := auth.GeneratePublicCode()
+	if err != nil {
+		t.Fatalf("generate public code: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, role) VALUES ($1, 'player') RETURNING id", publicCode).Scan(&userID); err != nil {
 		t.Fatalf("insert test user: %v", err)
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO wallets (user_id) VALUES ($1)", userID); err != nil {
@@ -209,10 +228,10 @@ func TestTonPollerDepositWithdrawAndSweep(t *testing.T) {
 	}, logger)
 
 	dupHash := fmt.Sprintf("dep_hash_%d_%d", userID, time.Now().UnixNano())
-	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash + "_small", Source: "EQS", ValueNano: "100000000", Memo: formatDepositMemo(userID)})
+	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash + "_small", Source: "EQS", ValueNano: "100000000", Memo: formatDepositMemo(publicCode)})
 	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash + "_badmemo", Source: "EQS", ValueNano: "5000000000", Memo: "invalid"})
-	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash, Source: "EQS", ValueNano: "10000000000", Memo: formatDepositMemo(userID)})
-	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash, Source: "EQS", ValueNano: "10000000000", Memo: formatDepositMemo(userID)})
+	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash, Source: "EQS", ValueNano: "10000000000", Memo: formatDepositMemo(publicCode)})
+	mock.EnqueueIncoming(IncomingTransaction{Hash: dupHash, Source: "EQS", ValueNano: "10000000000", Memo: formatDepositMemo(publicCode)})
 
 	if err := service.PollDeposits(ctx); err != nil {
 		t.Fatalf("poll deposits: %v", err)

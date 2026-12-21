@@ -33,11 +33,12 @@ type telegramUser struct {
 }
 
 type telegramPayload struct {
-	TelegramID  int64
-	Username    string
-	DisplayName string
-	StartParam  string
-	ReferrerID  *int64
+	TelegramID   int64
+	Username     string
+	DisplayName  string
+	StartParam   string
+	ReferrerID   *int64
+	ReferrerCode string
 }
 
 func validateTelegramInitData(rawInitData string, botToken string, now time.Time) (telegramPayload, error) {
@@ -120,11 +121,12 @@ func validateTelegramInitData(rawInitData string, botToken string, now time.Time
 
 	startParam := strings.TrimSpace(values.Get("start_param"))
 	return telegramPayload{
-		TelegramID:  tgUser.ID,
-		Username:    strings.TrimSpace(tgUser.Username),
-		DisplayName: buildDisplayName(tgUser.FirstName, tgUser.LastName),
-		StartParam:  startParam,
-		ReferrerID:  parseReferrerID(startParam),
+		TelegramID:   tgUser.ID,
+		Username:     strings.TrimSpace(tgUser.Username),
+		DisplayName:  buildDisplayName(tgUser.FirstName, tgUser.LastName),
+		StartParam:   startParam,
+		ReferrerID:   parseReferrerID(startParam),
+		ReferrerCode: parseReferrerCode(startParam),
 	}, nil
 }
 
@@ -160,4 +162,16 @@ func parseReferrerID(startParam string) *int64 {
 	}
 
 	return &referrerID
+}
+
+func parseReferrerCode(startParam string) string {
+	trimmed := strings.TrimSpace(startParam)
+	if !strings.HasPrefix(trimmed, referralCodePrefix) {
+		return ""
+	}
+	code, ok := normalizePublicCode(strings.TrimPrefix(trimmed, referralCodePrefix))
+	if !ok {
+		return ""
+	}
+	return code
 }

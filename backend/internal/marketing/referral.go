@@ -108,9 +108,10 @@ func (s *Service) GetReferralStats(ctx context.Context, userID int64) (ReferralS
 		invitedCount     int64
 		activeDepositors int64
 		earnedStr        string
+		publicCode       string
 	)
 	if err := s.pool.QueryRow(ctx, `
-		SELECT
+		SELECT u.public_code,
 			(SELECT COUNT(*) FROM users WHERE referrer_id = $1),
 			(SELECT COUNT(DISTINCT ct.user_id)
 			 FROM crypto_transfers ct
@@ -121,7 +122,9 @@ func (s *Service) GetReferralStats(ctx context.Context, userID int64) (ReferralS
 			(SELECT COALESCE(SUM(amount), 0)::text
 			 FROM transactions
 			 WHERE user_id = $1 AND type = $4 AND status = $5)
-	`, userID, directionIn, statusConfirmed, txTypeReferral, statusCompleted).Scan(&invitedCount, &activeDepositors, &earnedStr); err != nil {
+		FROM users u
+		WHERE u.id = $1
+	`, userID, directionIn, statusConfirmed, txTypeReferral, statusCompleted).Scan(&publicCode, &invitedCount, &activeDepositors, &earnedStr); err != nil {
 		return ReferralStats{}, fmt.Errorf("query referral stats: %w", err)
 	}
 
@@ -131,7 +134,7 @@ func (s *Service) GetReferralStats(ctx context.Context, userID int64) (ReferralS
 	}
 
 	return ReferralStats{
-		ReferralLink:     auth.BuildReferralLink(s.botUsername, userID),
+		ReferralLink:     auth.BuildReferralLink(s.botUsername, publicCode),
 		ReferralPct:      referralPct.StringFixed(pctScale),
 		InvitedCount:     invitedCount,
 		ActiveDepositors: activeDepositors,

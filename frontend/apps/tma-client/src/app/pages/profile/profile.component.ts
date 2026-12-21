@@ -79,7 +79,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   readonly faqQuery = signal<string>('');
   readonly expandedFaqId = signal<string | null>('q1');
 
-  readonly uidString = computed(() => String(this.session.user()?.id ?? 0));
+  readonly uidString = computed(() => this.session.user()?.public_code ?? '');
 
   readonly winsCount = computed(() => this.historyItems().filter((i) => i.outcome === 'win').length);
   readonly lossesCount = computed(() => this.historyItems().filter((i) => i.outcome === 'loss').length);

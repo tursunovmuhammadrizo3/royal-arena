@@ -21,6 +21,7 @@ export type AppTheme = 'royal_stake' | 'stake_ocean' | 'roobet_midnight';
 
 export interface PlayerProfile {
   id: number;
+  public_code: string;
   username: string;
   display_name?: string;
   elo_rating?: number;

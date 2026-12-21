@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"pvp-platform/backend/internal/auth"
 	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/wallet"
 )
@@ -285,11 +286,16 @@ func (s *Seeder) seedBots(ctx context.Context, bots []BotSeed) (map[string]int64
 				if elo <= 0 {
 					elo = 1200
 				}
+				publicCode, err := auth.GenerateUniquePublicCode(ctx, tx)
+				if err != nil {
+					_ = tx.Rollback(ctx)
+					return nil, fmt.Errorf("generate bot %s public code: %w", b.Username, err)
+				}
 				err = tx.QueryRow(ctx, `
-					INSERT INTO users (username, display_name, elo_rating, role, is_bot)
-					VALUES ($1, $2, $3, 'player', TRUE)
+					INSERT INTO users (public_code, username, display_name, elo_rating, role, is_bot)
+					VALUES ($1, $2, $3, $4, 'player', TRUE)
 					RETURNING id
-				`, b.Username, b.DisplayName, elo).Scan(&botID)
+				`, publicCode, b.Username, b.DisplayName, elo).Scan(&botID)
 				if err != nil {
 					_ = tx.Rollback(ctx)
 					return nil, fmt.Errorf("insert bot %s: %w", b.Username, err)

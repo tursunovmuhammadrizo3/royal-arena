@@ -134,18 +134,8 @@ interface BalanceDeltaToast {
         <div class="shell-frame" [class.shell-with-nav]="!isImmersiveRoute()">
           @if (!isImmersiveRoute()) {
             <header class="top-header">
-              <a routerLink="/profile" class="user-cluster" (click)="onTabTap()">
-                <app-user-avatar
-                  [userId]="session.user()?.id"
-                  [name]="session.displayName()"
-                  [avatarUrl]="session.avatarUrl()"
-                  [elo]="session.eloRating()"
-                  [size]="38"
-                />
-                <div class="user-meta">
-                  <span class="user-name">{{ session.handleLabel() || session.displayName() }}</span>
-                  <span class="user-elo num">ELO {{ session.eloRating() }}</span>
-                </div>
+              <a routerLink="/lobby" class="brand-cluster" (click)="onTabTap()">
+                <span class="brand-name">{{ 'brand.name' | t }}</span>
               </a>
 
               <div class="wallet-cluster">
@@ -447,39 +437,21 @@ interface BalanceDeltaToast {
       box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
     }
 
-    .user-cluster {
+    .brand-cluster {
       min-width: 0;
       display: flex;
       align-items: center;
-      gap: 9px;
       text-decoration: none;
       color: inherit;
     }
 
-    .user-meta {
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-
-    .user-name {
-      font-size: 13px;
-      font-weight: 800;
+    .brand-name {
+      font-size: 17px;
+      font-weight: 900;
       color: var(--text-primary);
-      line-height: 1.2;
+      line-height: 1;
+      letter-spacing: -0.04em;
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 138px;
-    }
-
-    .user-elo {
-      font-size: 10px;
-      font-weight: 700;
-      color: var(--accent-gold);
-      line-height: 1.2;
-      letter-spacing: 0.02em;
     }
 
     .wallet-cluster {

@@ -43,10 +43,11 @@ var (
 	ErrInvalidAmount         = errors.New("amount must be positive with at most 9 decimal places")
 	ErrHotWalletUnconfigured = errors.New("Hot hamyon sozlanmagan")
 
-	depositMemoPattern = regexp.MustCompile(`^dep_(\d+)$`)
-	digitsOnlyPattern  = regexp.MustCompile(`^\d+$`)
-	gasReserve         = decimal.RequireFromString("0.050000000")
-	maxMoneyAmount     = decimal.RequireFromString("99999999999.999999999")
+	depositMemoPattern       = regexp.MustCompile(`^dep_(\d+)$`)
+	publicDepositMemoPattern = regexp.MustCompile(`(?i)^dep_([2-9a-hj-np-z]{8})$`)
+	digitsOnlyPattern        = regexp.MustCompile(`^\d+$`)
+	gasReserve               = decimal.RequireFromString("0.050000000")
+	maxMoneyAmount           = decimal.RequireFromString("99999999999.999999999")
 )
 
 type DepositCallback func(ctx context.Context, userID int64, amount decimal.Decimal, cryptoTxID int64)
@@ -122,10 +123,14 @@ func (s *Service) GetDepositInfo(ctx context.Context, userID int64) (DepositInfo
 	if err != nil {
 		return DepositInfo{}, err
 	}
+	publicCode, err := s.getPublicCode(ctx, userID)
+	if err != nil {
+		return DepositInfo{}, err
+	}
 
 	return DepositInfo{
 		DestinationAddress: s.cfg.HotWalletAddress,
-		Memo:               formatDepositMemo(userID),
+		Memo:               formatDepositMemo(publicCode),
 		MinDeposit:         minDeposit.StringFixed(moneyScale),
 		Network:            s.cfg.Network,
 	}, nil
@@ -194,7 +199,10 @@ func (s *Service) PollDeposits(ctx context.Context) error {
 }
 
 func (s *Service) ProcessIncomingDeposit(ctx context.Context, tx IncomingTransaction) (bool, error) {
-	userID, ok := parseDepositMemo(tx.Memo)
+	userID, memo, ok, err := s.resolveDepositMemo(ctx, tx.Memo)
+	if err != nil {
+		return false, err
+	}
 	if !ok {
 		return false, nil
 	}
@@ -222,7 +230,7 @@ func (s *Service) ProcessIncomingDeposit(ctx context.Context, tx IncomingTransac
 		source = "unknown"
 	}
 
-	transferID, credited, err := s.creditConfirmedDeposit(ctx, userID, amount, txHash, source, formatDepositMemo(userID))
+	transferID, credited, err := s.creditConfirmedDeposit(ctx, userID, amount, txHash, source, memo)
 	if err != nil || !credited {
 		return false, err
 	}
@@ -239,8 +247,12 @@ func (s *Service) DevDeposit(ctx context.Context, userID int64, amount decimal.D
 		return 0, ErrInvalidAmount
 	}
 
+	publicCode, err := s.getPublicCode(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
 	txHash := fmt.Sprintf("dev_%d_%d", userID, time.Now().UnixNano())
-	transferID, credited, err := s.creditConfirmedDeposit(ctx, userID, amount, txHash, devFaucetWallet, formatDepositMemo(userID))
+	transferID, credited, err := s.creditConfirmedDeposit(ctx, userID, amount, txHash, devFaucetWallet, formatDepositMemo(publicCode))
 	if err != nil {
 		return 0, err
 	}
@@ -329,6 +341,7 @@ func (s *Service) creditConfirmedDeposit(ctx context.Context, userID int64, amou
 	if err != nil {
 		return 0, false, fmt.Errorf("begin deposit transaction: %w", err)
 	}
+
 	defer func() {
 		_ = dbTx.Rollback(ctx)
 	}()
@@ -368,6 +381,33 @@ func (s *Service) creditConfirmedDeposit(ctx context.Context, userID int64, amou
 	}
 
 	return transferID, true, nil
+}
+
+func (s *Service) getPublicCode(ctx context.Context, userID int64) (string, error) {
+	var publicCode string
+	if err := s.pool.QueryRow(ctx, "SELECT public_code FROM users WHERE id = $1", userID).Scan(&publicCode); err != nil {
+		return "", fmt.Errorf("query deposit user public code: %w", err)
+	}
+	return publicCode, nil
+}
+
+func (s *Service) resolveDepositMemo(ctx context.Context, memo string) (int64, string, bool, error) {
+	trimmed := strings.TrimSpace(memo)
+	if userID, ok := parseDepositMemo(trimmed); ok {
+		return userID, trimmed, true, nil
+	}
+	publicCode, ok := parseDepositPublicCode(trimmed)
+	if !ok {
+		return 0, "", false, nil
+	}
+	var userID int64
+	if err := s.pool.QueryRow(ctx, "SELECT id FROM users WHERE public_code = $1", publicCode).Scan(&userID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, "", false, nil
+		}
+		return 0, "", false, fmt.Errorf("lookup deposit user by public code: %w", err)
+	}
+	return userID, "dep_" + publicCode, true, nil
 }
 
 func (s *Service) classifyPendingWithdrawals(ctx context.Context) error {
@@ -610,6 +650,14 @@ func parseDepositMemo(memo string) (int64, bool) {
 	return userID, true
 }
 
+func parseDepositPublicCode(memo string) (string, bool) {
+	matches := publicDepositMemoPattern.FindStringSubmatch(strings.TrimSpace(memo))
+	if len(matches) != 2 {
+		return "", false
+	}
+	return strings.ToUpper(matches[1]), true
+}
+
 func nanoTONToTON(rawNano string) (decimal.Decimal, error) {
 	trimmed := strings.TrimSpace(rawNano)
 	if !digitsOnlyPattern.MatchString(trimmed) {
@@ -622,8 +670,8 @@ func nanoTONToTON(rawNano string) (decimal.Decimal, error) {
 	return nano.Shift(-moneyScale), nil
 }
 
-func formatDepositMemo(userID int64) string {
-	return "dep_" + strconv.FormatInt(userID, 10)
+func formatDepositMemo(publicCode string) string {
+	return "dep_" + publicCode
 }
 
 func truncateErrorMessage(msg string) string {

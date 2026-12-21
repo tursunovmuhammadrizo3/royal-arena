@@ -11,6 +11,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"pvp-platform/backend/internal/auth"
 	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/ton"
@@ -126,7 +127,11 @@ func TestMarketingIntegration(t *testing.T) {
 
 	createUser := func(referrerID *int64, isBot bool) int64 {
 		var id int64
-		if err := pool.QueryRow(ctx, "INSERT INTO users (referrer_id, role, is_bot) VALUES ($1, 'player', $2) RETURNING id", referrerID, isBot).Scan(&id); err != nil {
+		publicCode, err := auth.GeneratePublicCode()
+		if err != nil {
+			t.Fatalf("generate public code: %v", err)
+		}
+		if err := pool.QueryRow(ctx, "INSERT INTO users (public_code, referrer_id, role, is_bot) VALUES ($1, $2, 'player', $3) RETURNING id", publicCode, referrerID, isBot).Scan(&id); err != nil {
 			t.Fatalf("insert user: %v", err)
 		}
 		if _, err := pool.Exec(ctx, "INSERT INTO wallets (user_id) VALUES ($1)", id); err != nil {
@@ -219,7 +224,11 @@ func TestMarketingIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get referral stats: %v", err)
 	}
-	wantLink := fmt.Sprintf("https://t.me/test_pvp_bot?startapp=ref_%d", referrerID)
+	var referrerCode string
+	if err := pool.QueryRow(ctx, "SELECT public_code FROM users WHERE id = $1", referrerID).Scan(&referrerCode); err != nil {
+		t.Fatalf("query referrer public code: %v", err)
+	}
+	wantLink := fmt.Sprintf("https://t.me/test_pvp_bot?startapp=ref_%s", referrerCode)
 	if stats.ReferralLink != wantLink {
 		t.Fatalf("expected referral_link %q, got %q", wantLink, stats.ReferralLink)
 	}
