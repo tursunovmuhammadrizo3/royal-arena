@@ -227,9 +227,9 @@ export const UZ_DICT: TranslationDict = {
   'tournaments.player_you': 'Siz (#{{id}})',
   'tournaments.detail_sub': '{{game}} · {{status}} · {{count}}/{{max}} o‘yinchi',
 
-  'leaderboard.title': 'Reyting va vazifalar',
-  'leaderboard.subtitle': 'Haftalik peshqadamlar va kunlik bonuslar',
-  'leaderboard.tab_rating': 'Haftalik Reyting',
+  'leaderboard.title': 'Reyting',
+  'leaderboard.subtitle': 'Haftalik peshqadamlar',
+  'leaderboard.tab_rating': 'Haftalik reyting',
   'leaderboard.tab_quests': 'Kunlik Vazifalar',
   'leaderboard.week_start': 'Hafta boshi:',
   'leaderboard.top_n': 'Top {{count}}',

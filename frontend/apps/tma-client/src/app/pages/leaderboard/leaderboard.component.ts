@@ -79,7 +79,7 @@ export class LeaderboardComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    void Promise.all([this.loadLeaderboard(), this.loadQuests()]);
+    void this.loadLeaderboard();
   }
 
   setTab(tab: ActiveTab): void {

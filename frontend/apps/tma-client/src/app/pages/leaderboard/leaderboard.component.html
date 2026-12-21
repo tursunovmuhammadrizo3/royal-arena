@@ -14,18 +14,20 @@
     >
       <span>{{ 'leaderboard.tab_rating' | t }}</span>
     </button>
-    <button
-      type="button"
-      class="switch-btn"
-      [class.switch-btn-active]="activeTab() === 'quests'"
-      [attr.aria-selected]="activeTab() === 'quests'"
-      (click)="setTab('quests')"
-    >
-      <span>{{ 'leaderboard.tab_quests' | t }}</span>
-      @if (claimableCount() > 0) {
-        <span class="claim-dot-badge num">{{ claimableCount() }}</span>
-      }
-    </button>
+    @if (false) {
+      <button
+        type="button"
+        class="switch-btn"
+        [class.switch-btn-active]="activeTab() === 'quests'"
+        [attr.aria-selected]="activeTab() === 'quests'"
+        (click)="setTab('quests')"
+      >
+        <span>{{ 'leaderboard.tab_quests' | t }}</span>
+        @if (claimableCount() > 0) {
+          <span class="claim-dot-badge num">{{ claimableCount() }}</span>
+        }
+      </button>
+    }
   </div>
 
   @if (error()) {
@@ -168,7 +170,7 @@
         <span class="text-[10px] dim-copy">TON</span>
       </div>
     </aside>
-  } @else {
+  } @else if (false) {
     <div class="quest-banner card">
       <div class="flex items-center justify-between gap-2">
         <div class="flex flex-col gap-0.5">
