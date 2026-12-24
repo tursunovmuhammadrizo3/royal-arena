@@ -149,13 +149,25 @@ func buildDisplayName(firstName string, lastName string) string {
 	return combined
 }
 
-func parseReferrerID(startParam string) *int64 {
+func extractRefToken(startParam string) string {
 	trimmed := strings.TrimSpace(startParam)
-	if !strings.HasPrefix(trimmed, referralCodePrefix) {
+	if strings.HasPrefix(trimmed, referralCodePrefix) {
+		return strings.TrimPrefix(trimmed, referralCodePrefix)
+	}
+	if strings.HasPrefix(trimmed, "invite_") {
+		if idx := strings.LastIndex(trimmed, "_r"); idx != -1 {
+			return trimmed[idx+2:]
+		}
+	}
+	return ""
+}
+
+func parseReferrerID(startParam string) *int64 {
+	idText := extractRefToken(startParam)
+	if idText == "" {
 		return nil
 	}
 
-	idText := strings.TrimPrefix(trimmed, referralCodePrefix)
 	referrerID, err := strconv.ParseInt(idText, 10, 64)
 	if err != nil || referrerID <= 0 {
 		return nil
@@ -165,11 +177,11 @@ func parseReferrerID(startParam string) *int64 {
 }
 
 func parseReferrerCode(startParam string) string {
-	trimmed := strings.TrimSpace(startParam)
-	if !strings.HasPrefix(trimmed, referralCodePrefix) {
+	token := extractRefToken(startParam)
+	if token == "" {
 		return ""
 	}
-	code, ok := normalizePublicCode(strings.TrimPrefix(trimmed, referralCodePrefix))
+	code, ok := normalizePublicCode(token)
 	if !ok {
 		return ""
 	}

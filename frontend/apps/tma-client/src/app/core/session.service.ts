@@ -159,8 +159,12 @@ export class SessionService {
     }
 
     try {
+      const startParam = this.telegram.startParam;
       const response = await firstValueFrom(
-        this.api.post<TelegramAuthResponse>('/api/v1/auth/telegram', { init_data: initData }),
+        this.api.post<TelegramAuthResponse>('/api/v1/auth/telegram', {
+          init_data: initData,
+          ...(startParam ? { start_param: startParam } : {}),
+        }),
       );
       await this.completeLogin(response);
     } catch {
@@ -350,11 +354,19 @@ export class SessionService {
   }
 
   private async handleDeepLink(rawStartParam?: string): Promise<void> {
-    const code = this.telegram.parseJoinCode(rawStartParam || this.telegram.startParam);
-    if (!code || this.handledJoinCode === code) {
+    const raw = rawStartParam || this.telegram.startParam;
+    const code = this.telegram.parseJoinCode(raw);
+    if (code && this.handledJoinCode !== code) {
+      this.handledJoinCode = code;
+      await this.joinByInviteCode(code);
       return;
     }
-    this.handledJoinCode = code;
-    await this.joinByInviteCode(code);
+    const invite = this.telegram.parseGameInvite(raw);
+    if (invite && this.handledJoinCode !== raw) {
+      this.handledJoinCode = raw;
+      await this.router.navigate(['/games', invite.game], {
+        queryParams: invite.stake ? { stake: invite.stake } : undefined,
+      });
+    }
   }
 }

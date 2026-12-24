@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -104,6 +105,21 @@ func run() error {
 
 	var pollerWG sync.WaitGroup
 	if pool != nil {
+		tgBotHandler.SetRefResolver(func(resCtx context.Context, tgUserID int64) string {
+			var publicCode string
+			qErr := pool.QueryRow(resCtx, `
+				SELECT COALESCE(u.public_code, '')
+				FROM users u
+				JOIN user_identities ui ON ui.user_id = u.id
+				WHERE ui.provider = 'telegram' AND ui.provider_uid = $1
+				LIMIT 1
+			`, strconv.FormatInt(tgUserID, 10)).Scan(&publicCode)
+			if qErr == nil && publicCode != "" {
+				return publicCode
+			}
+			return strconv.FormatInt(tgUserID, 10)
+		})
+
 		seedCtx, cancelSeed := context.WithTimeout(ctx, 15*time.Second)
 		err = auth.SeedAdmin(seedCtx, pool, cfg.AdminEmail, cfg.AdminPassword, logger)
 		cancelSeed()
@@ -262,6 +278,7 @@ func run() error {
 		adminService.SetPokerReloader(pokerManager)
 		adminService.SetWalletTelemetry(tonService)
 		adminService.SetWithdrawalSender(tonService)
+		adminService.SetBotSyncer(&botSeederSyncer{seeder: bots.NewSeeder(pool, logger)})
 		adminService.SetLogger(logger)
 		admin.NewHandler(adminService, logger).RegisterRoutes(mux, authService.RequireAdminAuth)
 
@@ -359,4 +376,16 @@ func healthHandler(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) h
 			logger.Error("health_response_encode_failed", "error", err)
 		}
 	}
+}
+
+type botSeederSyncer struct {
+	seeder *bots.Seeder
+}
+
+func (b *botSeederSyncer) SyncBots(ctx context.Context) (int, error) {
+	records, err := b.seeder.Seed(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return len(records), nil
 }

@@ -163,6 +163,22 @@ export class TelegramService {
     return code;
   }
 
+  parseGameInvite(
+    rawParam?: string,
+  ): { game: 'chess' | 'checkers' | 'bura' | 'poker'; stake?: string; ref?: string } | null {
+    const value = (rawParam ?? this.startParam).trim();
+    const match = /^invite_(chess|checkers|bura|poker)(?:_s([0-9]+(?:p[0-9]+)?))?(?:_r([A-Za-z0-9]+))?$/i.exec(
+      value,
+    );
+    if (!match) {
+      return null;
+    }
+    const game = match[1].toLowerCase() as 'chess' | 'checkers' | 'bura' | 'poker';
+    const rawStake = match[2] ? match[2].replace('p', '.') : undefined;
+    const ref = match[3] || undefined;
+    return { game, stake: rawStake, ref };
+  }
+
   private readHapticsPreference(): boolean {
     if (typeof window === 'undefined') {
       return true;

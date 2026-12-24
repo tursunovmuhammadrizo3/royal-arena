@@ -244,3 +244,30 @@ export interface UnblockSharkResponse {
   user_id: number;
   unblocked: boolean;
 }
+
+export interface BotListRow {
+  user_id: number;
+  username: string;
+  first_name: string;
+  elo: number;
+  persona_tier: string;
+  preferred_games: string[];
+  active_hour_start: number;
+  active_hour_end: number;
+  is_currently_online: boolean;
+  current_activity: string;
+  matches_today: number;
+  wins_vs_humans: number;
+  losses_vs_humans: number;
+}
+
+export interface BotListPage {
+  items: BotListRow[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface BotSyncResponse {
+  synced: number;
+}

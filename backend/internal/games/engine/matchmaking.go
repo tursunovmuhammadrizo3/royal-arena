@@ -350,6 +350,11 @@ func (m *MatchManager) joinLockedMatchTx(
 		return nil, nil, 0, nil, fmt.Errorf("activate match: %w", err)
 	}
 
+	var creatorIsBot bool
+	if err := tx.QueryRow(ctx, `SELECT is_bot FROM users WHERE id = $1`, creatorID).Scan(&creatorIsBot); err != nil {
+		return nil, nil, 0, nil, fmt.Errorf("check creator bot flag: %w", err)
+	}
+
 	am := &activeMatch{
 		id:               matchID,
 		gameCode:         gameCode,
@@ -363,6 +368,10 @@ func (m *MatchManager) joinLockedMatchTx(
 		spectators:       make(map[int64]struct{}),
 		disconnectTimers: make(map[int64]*time.Timer),
 		disconnectGen:    make(map[int64]uint64),
+	}
+	if creatorIsBot {
+		am.botUserID = creatorID
+		am.humanUserID = joinerID
 	}
 
 	turnUserID := game.CurrentTurn()

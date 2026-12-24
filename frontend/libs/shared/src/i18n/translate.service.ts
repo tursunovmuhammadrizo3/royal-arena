@@ -18,6 +18,22 @@ function isAppLang(value: string | null | undefined): value is AppLang {
   return !!value && (ALLOWED_LANGS as readonly string[]).includes(value);
 }
 
+function pluralRu(count: number, one: string, few: string, many: string): string {
+  const n = Math.abs(Math.trunc(count));
+  const mod100 = n % 100;
+  const mod10 = mod100 % 10;
+  if (mod100 >= 11 && mod100 <= 14) {
+    return `${count} ${many}`;
+  }
+  if (mod10 === 1) {
+    return `${count} ${one}`;
+  }
+  if (mod10 >= 2 && mod10 <= 4) {
+    return `${count} ${few}`;
+  }
+  return `${count} ${many}`;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TranslateService {
   readonly lang = signal<AppLang>(this.readInitialLang());
@@ -48,6 +64,25 @@ export class TranslateService {
   }
 
   t(key: string, params?: TranslationParams): string {
+    if (params && params['count'] !== undefined) {
+      const count = Number(params['count']);
+      if (Number.isFinite(count) && this.lang() === 'ru') {
+        if (key === 'lobby.tables_count') {
+          return pluralRu(count, 'стол', 'стола', 'столов');
+        }
+        if (key === 'lobby.players_count') {
+          return pluralRu(count, 'игрок', 'игрока', 'игроков');
+        }
+      }
+      if (Number.isFinite(count) && this.lang() === 'en') {
+        if (key === 'lobby.tables_count') {
+          return count === 1 ? '1 table' : `${count} tables`;
+        }
+        if (key === 'lobby.players_count') {
+          return count === 1 ? '1 player' : `${count} players`;
+        }
+      }
+    }
     const active = DICTS[this.lang()] ?? RU_DICT;
     const raw = active[key] ?? RU_DICT[key] ?? UZ_DICT[key] ?? key;
     if (!params) {

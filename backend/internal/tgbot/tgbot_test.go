@@ -158,3 +158,71 @@ func TestWebhookSecurityAndStartPhotoReply(t *testing.T) {
 		t.Fatalf("unexpected invite button: %+v", inviteBtn)
 	}
 }
+
+func TestInlineQueryHandling(t *testing.T) {
+	var captured answerInlineQueryPayload
+	var calledMethod string
+
+	h := NewHandler(Config{
+		BotToken:    "123456:TEST_TOKEN",
+		BotUsername: "duelclub_bot",
+		TMAURL:      "https://duel-club.pages.dev",
+		PublicURL:   "https://royal-arena-noho.onrender.com",
+	}, nil)
+	h.SetRefResolver(func(_ context.Context, tgUserID int64) string {
+		if tgUserID == 777 {
+			return "K7X9M2PQ"
+		}
+		return ""
+	})
+	h.httpClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
+			calledMethod = parts[len(parts)-1]
+			bodyBytes, _ := io.ReadAll(req.Body)
+			_ = json.Unmarshal(bodyBytes, &captured)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+			}, nil
+		}),
+	}
+
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+
+	emptyReq := httptest.NewRequest(http.MethodPost, webhookPath, bytes.NewBufferString(`{"inline_query":{"id":"iq_1","from":{"id":777,"first_name":"Ali"},"query":""}}`))
+	emptyReq.Header.Set(secretHeader, h.secret)
+	emptyRec := httptest.NewRecorder()
+	mux.ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusOK || calledMethod != "answerInlineQuery" {
+		t.Fatalf("expected 200 and answerInlineQuery, got code=%d method=%s", emptyRec.Code, calledMethod)
+	}
+	if len(captured.Results) != 5 || !captured.IsPersonal || captured.CacheTime != 10 {
+		t.Fatalf("unexpected inline results metadata: count=%d personal=%v cache=%d", len(captured.Results), captured.IsPersonal, captured.CacheTime)
+	}
+	if captured.Results[0].ReplyMarkup.InlineKeyboard[0][0].URL != "https://t.me/duelclub_bot?startapp=invite_chess_rK7X9M2PQ" {
+		t.Fatalf("unexpected chess url: %s", captured.Results[0].ReplyMarkup.InlineKeyboard[0][0].URL)
+	}
+	if captured.Results[4].ReplyMarkup.InlineKeyboard[0][0].URL != "https://t.me/duelclub_bot?startapp=ref_K7X9M2PQ" {
+		t.Fatalf("unexpected club url: %s", captured.Results[4].ReplyMarkup.InlineKeyboard[0][0].URL)
+	}
+
+	filteredReq := httptest.NewRequest(http.MethodPost, webhookPath, bytes.NewBufferString(`{"inline_query":{"id":"iq_2","from":{"id":888,"first_name":"Vali"},"query":"шахматы 2"}}`))
+	filteredReq.Header.Set(secretHeader, h.secret)
+	filteredRec := httptest.NewRecorder()
+	mux.ServeHTTP(filteredRec, filteredReq)
+	if filteredRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for filtered inline query, got %d", filteredRec.Code)
+	}
+	if captured.Results[0].ID != "duel_chess" {
+		t.Fatalf("expected chess first for filtered query, got %s", captured.Results[0].ID)
+	}
+	if captured.Results[0].ReplyMarkup.InlineKeyboard[0][0].URL != "https://t.me/duelclub_bot?startapp=invite_chess_s2_r888" {
+		t.Fatalf("unexpected filtered chess url: %s", captured.Results[0].ReplyMarkup.InlineKeyboard[0][0].URL)
+	}
+	if !strings.Contains(captured.Results[0].InputMessageContent.MessageText, "2 TON") {
+		t.Fatalf("expected stake in message text, got %q", captured.Results[0].InputMessageContent.MessageText)
+	}
+}

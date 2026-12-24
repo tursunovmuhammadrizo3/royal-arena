@@ -24,13 +24,14 @@ import (
 var startBannerJPEG []byte
 
 const (
-	webhookPath      = "/api/v1/telegram/webhook"
-	secretHeader     = "X-Telegram-Bot-Api-Secret-Token"
-	maxWebhookBytes  = 64 << 10
-	defaultAPIBase   = "https://api.telegram.org"
-	defaultCallLimit = 10 * time.Second
-	welcomeCaption   = "<b>Добро пожаловать в DUEL CLUB!</b>\n\nГотовы к живым поединкам против реальных соперников? Здесь всё решают мастерство, расчёт и хладнокровие.\n\n<b>Что ждёт внутри:</b>\n• <b>Покер</b> — живые кэш-столы 5-Max и 9-Max\n• <b>Бура, Шахматы и Шашки</b> — быстрые дуэли 1 на 1\n• <b>Турниры</b> — еженедельные соревнования с призовым фондом\n• <b>Кошелёк TON</b> — быстрое пополнение и вывод средств\n• <b>Бонусы</b> — награды за друзей и еженедельный Cashback\n\n<i>Нажмите кнопку ниже, чтобы открыть приложение и начать игру.</i>"
-	inviteShareText  = "DUEL CLUB — покер 5/9-Max, бура, шахматы и шашки на TON!"
+	webhookPath        = "/api/v1/telegram/webhook"
+	secretHeader       = "X-Telegram-Bot-Api-Secret-Token"
+	maxWebhookBytes    = 64 << 10
+	defaultAPIBase     = "https://api.telegram.org"
+	defaultBotUsername = "duelclub_bot"
+	defaultCallLimit   = 10 * time.Second
+	welcomeCaption     = "<b>Добро пожаловать в DUEL CLUB!</b>\n\nГотовы к живым поединкам против реальных соперников? Здесь всё решают мастерство, расчёт и хладнокровие.\n\n<b>Что ждёт внутри:</b>\n• <b>Покер</b> — живые кэш-столы 5-Max и 9-Max\n• <b>Бура, Шахматы и Шашки</b> — быстрые дуэли 1 на 1\n• <b>Турниры</b> — еженедельные соревнования с призовым фондом\n• <b>Кошелёк TON</b> — быстрое пополнение и вывод средств\n• <b>Бонусы</b> — награды за друзей и еженедельный Cashback\n\n<i>Нажмите кнопку ниже, чтобы открыть приложение и начать игру.</i>"
+	inviteShareText    = "DUEL CLUB — покер 5/9-Max, бура, шахматы и шашки на TON!"
 )
 
 var startPayloadPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -43,15 +44,52 @@ type Config struct {
 	APIBaseURL  string
 }
 
+type RefResolver func(ctx context.Context, tgUserID int64) string
+
 type Handler struct {
-	cfg        Config
-	secret     string
-	httpClient *http.Client
-	logger     *slog.Logger
+	cfg         Config
+	secret      string
+	httpClient  *http.Client
+	logger      *slog.Logger
+	refResolver RefResolver
 }
 
 type telegramUpdate struct {
-	Message *telegramMessage `json:"message"`
+	Message     *telegramMessage     `json:"message"`
+	InlineQuery *telegramInlineQuery `json:"inline_query"`
+}
+
+type telegramInlineQuery struct {
+	ID    string       `json:"id"`
+	From  telegramUser `json:"from"`
+	Query string       `json:"query"`
+}
+
+type telegramUser struct {
+	ID        int64  `json:"id"`
+	Username  string `json:"username"`
+	FirstName string `json:"first_name"`
+}
+
+type answerInlineQueryPayload struct {
+	InlineQueryID string                    `json:"inline_query_id"`
+	Results       []inlineQueryResultArticle `json:"results"`
+	CacheTime     int                       `json:"cache_time"`
+	IsPersonal    bool                      `json:"is_personal"`
+}
+
+type inlineQueryResultArticle struct {
+	Type                string                `json:"type"`
+	ID                  string                `json:"id"`
+	Title               string                `json:"title"`
+	Description         string                `json:"description,omitempty"`
+	InputMessageContent inputTextMessage      `json:"input_message_content"`
+	ReplyMarkup         *replyMarkup          `json:"reply_markup,omitempty"`
+}
+
+type inputTextMessage struct {
+	MessageText string `json:"message_text"`
+	ParseMode   string `json:"parse_mode"`
 }
 
 type telegramMessage struct {
@@ -95,6 +133,9 @@ func NewHandler(cfg Config, logger *slog.Logger) *Handler {
 	}
 	cfg.BotToken = strings.TrimSpace(cfg.BotToken)
 	cfg.BotUsername = strings.TrimPrefix(strings.TrimSpace(cfg.BotUsername), "@")
+	if cfg.BotUsername == "" {
+		cfg.BotUsername = defaultBotUsername
+	}
 	cfg.TMAURL = strings.TrimRight(strings.TrimSpace(cfg.TMAURL), "/")
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
 	if strings.TrimSpace(cfg.APIBaseURL) == "" {
@@ -108,6 +149,10 @@ func NewHandler(cfg Config, logger *slog.Logger) *Handler {
 		httpClient: &http.Client{Timeout: defaultCallLimit},
 		logger:     logger,
 	}
+}
+
+func (h *Handler) SetRefResolver(resolver RefResolver) {
+	h.refResolver = resolver
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -124,7 +169,7 @@ func (h *Handler) RegisterWebhook(ctx context.Context) error {
 	payload := setWebhookPayload{
 		URL:            h.cfg.PublicURL + webhookPath,
 		SecretToken:    h.secret,
-		AllowedUpdates: []string{"message"},
+		AllowedUpdates: []string{"message", "callback_query", "inline_query", "chosen_inline_result"},
 	}
 	if err := h.postTelegramJSON(ctx, "setWebhook", payload); err != nil {
 		return fmt.Errorf("set telegram webhook: %w", err)
@@ -155,6 +200,15 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				h.logger.Error("telegram_start_reply_failed", "chat_id", update.Message.Chat.ID, "error", err)
 			}
+		}
+	}
+
+	if update.InlineQuery != nil && update.InlineQuery.ID != "" {
+		iqCtx, cancel := context.WithTimeout(r.Context(), defaultCallLimit)
+		err := h.handleInlineQuery(iqCtx, *update.InlineQuery)
+		cancel()
+		if err != nil {
+			h.logger.Error("telegram_inline_query_failed", "inline_query_id", update.InlineQuery.ID, "error", err)
 		}
 	}
 
@@ -303,4 +357,176 @@ func deriveWebhookSecret(botToken string) string {
 	mac := hmac.New(sha256.New, []byte(botToken))
 	mac.Write([]byte("tg-webhook-secret"))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (h *Handler) handleInlineQuery(ctx context.Context, iq telegramInlineQuery) error {
+	ref := ""
+	if h.refResolver != nil && iq.From.ID > 0 {
+		ref = strings.TrimSpace(h.refResolver(ctx, iq.From.ID))
+	}
+	if ref == "" && iq.From.ID > 0 {
+		ref = strconv.FormatInt(iq.From.ID, 10)
+	}
+
+	results := h.buildInlineArticles(iq.Query, ref)
+	payload := answerInlineQueryPayload{
+		InlineQueryID: iq.ID,
+		Results:       results,
+		CacheTime:     10,
+		IsPersonal:    true,
+	}
+	return h.postTelegramJSON(ctx, "answerInlineQuery", payload)
+}
+
+func parseInlineQuery(raw string) (gameFilter string, stakeText string) {
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(raw)))
+	for _, tok := range tokens {
+		clean := strings.Trim(tok, ",.!?;:")
+		switch {
+		case strings.Contains(clean, "шахмат") || strings.Contains(clean, "shaxmat") || strings.Contains(clean, "chess"):
+			gameFilter = "chess"
+		case strings.Contains(clean, "бур") || strings.Contains(clean, "bura"):
+			gameFilter = "bura"
+		case strings.Contains(clean, "шашк") || strings.Contains(clean, "shashk") || strings.Contains(clean, "checker"):
+			gameFilter = "checkers"
+		case strings.Contains(clean, "покер") || strings.Contains(clean, "poker"):
+			gameFilter = "poker"
+		default:
+			normalizedNum := strings.ReplaceAll(clean, ",", ".")
+			if val, err := strconv.ParseFloat(normalizedNum, 64); err == nil && val > 0 && val <= 10000 {
+				stakeText = strconv.FormatFloat(val, 'f', -1, 64)
+			}
+		}
+	}
+	return gameFilter, stakeText
+}
+
+func buildInlineStartAppURL(botUsername string, startParam string) string {
+	return fmt.Sprintf("https://t.me/%s?startapp=%s", botUsername, url.QueryEscape(startParam))
+}
+
+func encodeInlineInviteParam(game string, stakeText string, ref string) string {
+	parts := []string{"invite", game}
+	if stakeText != "" {
+		safeStake := strings.ReplaceAll(stakeText, ".", "p")
+		parts = append(parts, "s"+safeStake)
+	}
+	if ref != "" {
+		parts = append(parts, "r"+ref)
+	}
+	return strings.Join(parts, "_")
+}
+
+func (h *Handler) buildInlineArticles(rawQuery string, ref string) []inlineQueryResultArticle {
+	gameFilter, stakeText := parseInlineQuery(rawQuery)
+	stakeSuffix := ""
+	if stakeText != "" {
+		stakeSuffix = fmt.Sprintf("\n\n💎 Ставка: <b>%s TON</b>", stakeText)
+	}
+
+	refParam := "ref_" + ref
+	if ref == "" {
+		refParam = "club"
+	}
+
+	type cardSpec struct {
+		key         string
+		id          string
+		title       string
+		description string
+		message     string
+		buttonText  string
+		startParam  string
+	}
+
+	allCards := []cardSpec{
+		{
+			key:         "chess",
+			id:          "duel_chess",
+			title:       "♟ Вызов в Шахматы (1 на 1)",
+			description: "Блиц 3 / 5 / 10 мин против реальных соперников",
+			message:     "♟ <b>Вызов на дуэль в Шахматы!</b>\n\nКто сильнее в блице 3 / 5 / 10 мин? Принимай вызов в <b>Duel Club</b>." + stakeSuffix,
+			buttonText:  "⚔️ Принять вызов",
+			startParam:  encodeInlineInviteParam("chess", stakeText, ref),
+		},
+		{
+			key:         "bura",
+			id:          "duel_bura",
+			title:       "🃏 Вызов в Буру (1 на 1)",
+			description: "Классическая карточная дуэль на TON",
+			message:     "🃏 <b>Вызов на партию в Буру!</b>\n\nПроверим мастерство и расчёт за столом <b>Duel Club</b>." + stakeSuffix,
+			buttonText:  "🃏 Играть в Буру",
+			startParam:  encodeInlineInviteParam("bura", stakeText, ref),
+		},
+		{
+			key:         "checkers",
+			id:          "duel_checkers",
+			title:       "⚫ Вызов в Шашки (1 на 1)",
+			description: "Быстрая партия 1 на 1 в Duel Club",
+			message:     "⚫ <b>Вызов на дуэль в Шашки!</b>\n\nГотов сыграть 1 на 1? Заходи в <b>Duel Club</b>." + stakeSuffix,
+			buttonText:  "⚫ Принять вызов",
+			startParam:  encodeInlineInviteParam("checkers", stakeText, ref),
+		},
+		{
+			key:         "poker",
+			id:          "duel_poker",
+			title:       "♠️ Покер 5-Max / 9-Max — За стол",
+			description: "Живые кэш-столы Texas Hold'em на TON",
+			message:     "♠️ <b>Живые столы Покера в Duel Club!</b>\n\nКэш-столы 5-Max и 9-Max против реальных игроков." + stakeSuffix,
+			buttonText:  "♠️ Сесть за стол",
+			startParam:  encodeInlineInviteParam("poker", stakeText, ref),
+		},
+		{
+			key:         "club",
+			id:          "duel_club",
+			title:       "🐺 Пригласить в Duel Club",
+			description: "Покер, Бура, Шахматы и Шашки на TON",
+			message:     "🐺 <b>Duel Club — PvP-клуб в Telegram</b>\n\nПокер, Бура, Шахматы и Шашки против реальных соперников на TON.",
+			buttonText:  "🎮 Открыть Duel Club",
+			startParam:  refParam,
+		},
+	}
+
+	buildArticle := func(c cardSpec) inlineQueryResultArticle {
+		return inlineQueryResultArticle{
+			Type:        "article",
+			ID:          c.id,
+			Title:       c.title,
+			Description: c.description,
+			InputMessageContent: inputTextMessage{
+				MessageText: c.message,
+				ParseMode:   "HTML",
+			},
+			ReplyMarkup: &replyMarkup{
+				InlineKeyboard: [][]inlineButton{
+					{
+						{
+							Text: c.buttonText,
+							URL:  buildInlineStartAppURL(h.cfg.BotUsername, c.startParam),
+						},
+					},
+				},
+			},
+		}
+	}
+
+	results := make([]inlineQueryResultArticle, 0, len(allCards))
+	if gameFilter != "" {
+		for _, c := range allCards {
+			if c.key == gameFilter {
+				results = append(results, buildArticle(c))
+			}
+		}
+		for _, c := range allCards {
+			if c.key != gameFilter {
+				results = append(results, buildArticle(c))
+			}
+		}
+		return results
+	}
+
+	for _, c := range allCards {
+		results = append(results, buildArticle(c))
+	}
+	return results
 }

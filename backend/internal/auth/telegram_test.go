@@ -224,6 +224,12 @@ func TestParseReferrerCode(t *testing.T) {
 	if got := parseReferrerCode("ref_k7x9m2pq"); got != "K7X9M2PQ" {
 		t.Fatalf("expected normalized public code, got %q", got)
 	}
+	if got := parseReferrerCode("invite_chess_s2_rK7X9M2PQ"); got != "K7X9M2PQ" {
+		t.Fatalf("expected normalized public code from inline invite, got %q", got)
+	}
+	if got := parseReferrerID("invite_bura_r456"); got == nil || *got != 456 {
+		t.Fatalf("expected referrer id 456 from inline invite, got %v", got)
+	}
 	for _, invalid := range []string{"ref_123", "ref_K7X9M2P0", "ref_K7X9M2P", "join_K7X9M2PQ"} {
 		if got := parseReferrerCode(invalid); got != "" {
 			t.Fatalf("expected empty for %q, got %q", invalid, got)

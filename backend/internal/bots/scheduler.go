@@ -89,6 +89,7 @@ func (s *Scheduler) Start() {
 	if s.matchManager != nil {
 		s.matchManager.SetOnHouseTableCreated(s.OnTableCreated)
 		s.matchManager.SetOnHouseMatchTurn(s.OnMatchTurn)
+		s.matchManager.SetOnHumanJoinedHouseTable(s.OnHumanJoinedHouseTable)
 		s.matchManager.SetHouseMatchSettler(s.OnHouseMatchSettled)
 	}
 	if s.pokerManager != nil {
@@ -122,6 +123,9 @@ func (s *Scheduler) loop() {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 
+	watchdogTicker := time.NewTicker(30 * time.Second)
+	defer watchdogTicker.Stop()
+
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -129,8 +133,43 @@ func (s *Scheduler) loop() {
 		case <-ticker.C:
 			s.reconcileAmbientMatches()
 			s.reconcilePokerTables()
+		case <-watchdogTicker.C:
+			s.runWatchdog()
 		}
 	}
+}
+
+func (s *Scheduler) runWatchdog() {
+	if s.matchManager == nil {
+		return
+	}
+	cleaned, err := s.matchManager.CleanupStaleBotMatches(s.ctx, 10*time.Minute)
+	if err != nil {
+		s.logger.Debug("bot_watchdog_cleanup_failed", "error", err)
+		return
+	}
+	if cleaned > 0 {
+		s.logger.Info("bot_watchdog_cleaned_stale_matches", "count", cleaned)
+		s.reconcileAmbientMatches()
+	}
+}
+
+func (s *Scheduler) OnHumanJoinedHouseTable(matchID int64, gameCode string, humanID int64, _ int64, stake decimal.Decimal) {
+	if s.governor == nil || s.IsBot(humanID) {
+		return
+	}
+	mode, reserved, err := s.governor.DecideSkillModeAndReserve(s.ctx, gameCode, humanID, stake)
+	if err != nil {
+		s.logger.Error("bot_decide_skill_on_join_failed", "match_id", matchID, "error", err)
+		return
+	}
+	s.mu.Lock()
+	s.matchReservations[matchID] = reservation{
+		mode:     mode,
+		reserved: reserved,
+		humanID:  humanID,
+	}
+	s.mu.Unlock()
 }
 
 func (s *Scheduler) OnTableCreated(matchID int64, gameCode string, creatorID int64, stake decimal.Decimal) {
@@ -437,43 +476,90 @@ func (s *Scheduler) reconcileAmbientMatches() {
 		return
 	}
 	settings, err := s.governor.GetSettings(s.ctx)
-	if err != nil || !settings.Enabled || settings.AmbientLiveMatches <= 0 {
+	if err != nil || !settings.Enabled {
 		return
 	}
 
-	var activeAmbient int
-	if err := s.pool.QueryRow(s.ctx, `
-		SELECT COUNT(*) FROM matches WHERE status = 'active' AND is_bot_only = TRUE
-	`).Scan(&activeAmbient); err != nil {
-		return
-	}
+	games := []string{"bura", "chess", "checkers"}
+	microStakes := []string{"0.20", "0.25", "0.50"}
+	chessClocks := []int{180, 300, 600}
 
-	needed := settings.AmbientLiveMatches - activeAmbient
-	if needed <= 0 {
-		return
-	}
-
-	games := []string{"chess", "checkers", "bura"}
-	for i := 0; i < needed; i++ {
-		gameCode := games[(activeAmbient+i)%len(games)]
-		botA, botB, ok := s.pickBotPair(gameCode)
-		if !ok {
+	for idx, gameCode := range games {
+		var openWaitingCount int
+		if err := s.pool.QueryRow(s.ctx, `
+			SELECT COUNT(*)
+			FROM matches m
+			JOIN games g ON g.id = m.game_id
+			WHERE m.status = 'waiting'
+			  AND m.is_private = FALSE
+			  AND g.code = $1
+			  AND EXISTS (
+				SELECT 1 FROM match_players mp
+				JOIN users u ON u.id = mp.user_id
+				WHERE mp.match_id = m.id AND u.is_bot = TRUE
+			  )
+		`, gameCode).Scan(&openWaitingCount); err != nil {
 			continue
 		}
-		stake := decimal.RequireFromString("0.50")
-		if _, err := s.matchManager.CreateHouseBotOnlyMatch(s.ctx, botA.UserID, botB.UserID, gameCode, stake, 300); err != nil {
-			s.logger.Debug("ambient_bot_match_failed", "game", gameCode, "error", err)
+
+		var liveAmbientCount int
+		if err := s.pool.QueryRow(s.ctx, `
+			SELECT COUNT(*)
+			FROM matches m
+			JOIN games g ON g.id = m.game_id
+			WHERE m.status = 'active'
+			  AND m.is_bot_only = TRUE
+			  AND g.code = $1
+		`, gameCode).Scan(&liveAmbientCount); err != nil {
 			continue
 		}
-		low, high := botA.UserID, botB.UserID
-		if low > high {
-			low, high = high, low
+
+		desiredOpen := 1
+		if r, rErr := cryptoRoll(2); rErr == nil && r == 1 {
+			desiredOpen = 2
 		}
-		_, _ = s.pool.Exec(s.ctx, `
-			INSERT INTO bot_pair_cooldowns (bot_a_id, bot_b_id, last_played_at)
-			VALUES ($1, $2, NOW())
-			ON CONFLICT (bot_a_id, bot_b_id) DO UPDATE SET last_played_at = NOW()
-		`, low, high)
+		for i := openWaitingCount; i < desiredOpen; i++ {
+			bot, ok := s.pickBotForGame(gameCode)
+			if !ok {
+				break
+			}
+			stakeIdx, _ := cryptoRoll(int64(len(microStakes)))
+			stake := decimal.RequireFromString(microStakes[stakeIdx])
+			tc := 300
+			if gameCode == "chess" {
+				tcIdx, _ := cryptoRoll(int64(len(chessClocks)))
+				tc = chessClocks[tcIdx]
+			}
+			if _, err := s.matchManager.CreateHouseBotWaitingTable(s.ctx, bot.UserID, gameCode, stake, tc); err != nil {
+				s.logger.Debug("ambient_waiting_table_failed", "game", gameCode, "error", err)
+				break
+			}
+		}
+
+		desiredLive := 1
+		if settings.AmbientLiveMatches >= 6 || (idx == 0 && settings.AmbientLiveMatches >= 4) {
+			desiredLive = 2
+		}
+		for i := liveAmbientCount; i < desiredLive; i++ {
+			botA, botB, ok := s.pickBotPair(gameCode)
+			if !ok {
+				break
+			}
+			stake := decimal.RequireFromString("0.50")
+			if _, err := s.matchManager.CreateHouseBotOnlyMatch(s.ctx, botA.UserID, botB.UserID, gameCode, stake, 300); err != nil {
+				s.logger.Debug("ambient_bot_match_failed", "game", gameCode, "error", err)
+				break
+			}
+			low, high := botA.UserID, botB.UserID
+			if low > high {
+				low, high = high, low
+			}
+			_, _ = s.pool.Exec(s.ctx, `
+				INSERT INTO bot_pair_cooldowns (bot_a_id, bot_b_id, last_played_at)
+				VALUES ($1, $2, NOW())
+				ON CONFLICT (bot_a_id, bot_b_id) DO UPDATE SET last_played_at = NOW()
+			`, low, high)
+		}
 	}
 }
 

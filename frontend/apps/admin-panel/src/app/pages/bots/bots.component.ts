@@ -5,7 +5,10 @@ import { firstValueFrom } from 'rxjs';
 import {
   ApiService,
   BotConfigPayload,
+  BotListPage,
+  BotListRow,
   BotStatsResponse,
+  BotSyncResponse,
   ToastService,
   TonPipe,
   UnblockSharkResponse,
@@ -60,7 +63,26 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
         </div>
       }
 
-      @if (stats(); as data) {
+      <div class="flex flex-wrap gap-2 border-b border-[var(--border-subtle)] pb-3">
+        <button
+          type="button"
+          (click)="switchTab('overview')"
+          class="admin-btn"
+          [class]="activeTab() === 'overview' ? 'admin-btn-primary' : 'admin-btn-secondary'"
+        >
+          Umumiy holat va Zaxira
+        </button>
+        <button
+          type="button"
+          (click)="switchTab('list')"
+          class="admin-btn"
+          [class]="activeTab() === 'list' ? 'admin-btn-primary' : 'admin-btn-secondary'"
+        >
+          Botlar ro'yxati ({{ formatInteger(stats()?.total_bots ?? 100) }})
+        </button>
+      </div>
+
+      @if (activeTab() === 'overview' && stats(); as data) {
         <div class="admin-panel flex flex-wrap items-center justify-between gap-4 px-5 py-4">
           <div class="flex flex-wrap items-center gap-3">
             <span class="pill" [class]="data.bots_enabled ? 'pill-emerald' : 'pill-danger'">
@@ -392,6 +414,118 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
           </div>
         </div>
       }
+
+      @if (activeTab() === 'list') {
+        <div class="admin-panel overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                [(ngModel)]="botSearch"
+                (keyup.enter)="searchBots()"
+                placeholder="Username, ism yoki ID bo'yicha qidirish..."
+                class="admin-input w-72"
+              />
+              <button
+                type="button"
+                [disabled]="listLoading()"
+                (click)="searchBots()"
+                class="admin-btn admin-btn-secondary"
+              >
+                Qidirish
+              </button>
+            </div>
+            <button
+              type="button"
+              [disabled]="syncing()"
+              (click)="syncBots()"
+              class="admin-btn admin-btn-primary"
+            >
+              {{ syncing() ? 'Sinxronlanmoqda...' : 'Botlarni qayta sinxronlash' }}
+            </button>
+          </div>
+
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Bot</th>
+                  <th>Daraja</th>
+                  <th>ELO</th>
+                  <th>Faol soatlar</th>
+                  <th>O'yinlar</th>
+                  <th>Holat</th>
+                  <th>Bugungi o'yinlar</th>
+                  <th>Odamlar vs (G'/M)</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (bot of botList(); track bot.user_id) {
+                  <tr>
+                    <td class="num text-[var(--text-muted)]">#{{ bot.user_id }}</td>
+                    <td>
+                      <div class="font-medium text-[var(--text-primary)]">{{ bot.first_name }}</div>
+                      <div class="text-xs text-[var(--text-muted)]">&#64;{{ bot.username }}</div>
+                    </td>
+                    <td>
+                      <span class="pill" [class]="bot.persona_tier === 'apex' ? 'pill-danger' : 'pill-muted'">
+                        {{ bot.persona_tier === 'apex' ? 'Apex' : 'Kuchli' }}
+                      </span>
+                    </td>
+                    <td class="num">{{ formatInteger(bot.elo) }}</td>
+                    <td class="num text-xs text-[var(--text-secondary)]">
+                      {{ formatHour(bot.active_hour_start) }} - {{ formatHour(bot.active_hour_end) }}
+                    </td>
+                    <td class="text-xs text-[var(--text-secondary)]">
+                      {{ bot.preferred_games.join(', ') }}
+                    </td>
+                    <td>
+                      <span class="pill" [class]="activityPillClass(bot)">
+                        {{ bot.current_activity }}
+                      </span>
+                    </td>
+                    <td class="num">{{ formatInteger(bot.matches_today) }}</td>
+                    <td class="num">
+                      <span class="text-[var(--accent-emerald)]">{{ formatInteger(bot.wins_vs_humans) }}</span>
+                      /
+                      <span class="text-[var(--accent-danger)]">{{ formatInteger(bot.losses_vs_humans) }}</span>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="9" class="admin-empty">
+                      {{ listLoading() ? 'Botlar yuklanmoqda...' : 'Botlar topilmadi.' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] px-5 py-3 text-xs text-[var(--text-secondary)]">
+            <span class="num">Jami: {{ formatInteger(botTotal()) }} ta bot</span>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                [disabled]="listLoading() || botOffset() === 0"
+                (click)="prevBotsPage()"
+                class="admin-btn admin-btn-secondary"
+              >
+                Oldingi
+              </button>
+              <button
+                type="button"
+                [disabled]="listLoading() || botOffset() + botLimit >= botTotal()"
+                (click)="nextBotsPage()"
+                class="admin-btn admin-btn-secondary"
+              >
+                Keyingi
+              </button>
+            </div>
+          </div>
+        </div>
+      }
     </section>
   `,
 })
@@ -399,12 +533,20 @@ export class BotsComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
 
+  readonly activeTab = signal<'overview' | 'list'>('overview');
   readonly stats = signal<BotStatsResponse | null>(null);
   readonly loading = signal<boolean>(false);
   readonly toggling = signal<boolean>(false);
   readonly savingConfig = signal<boolean>(false);
   readonly unblockingId = signal<number | null>(null);
+  readonly botList = signal<BotListRow[]>([]);
+  readonly botTotal = signal<number>(0);
+  readonly botOffset = signal<number>(0);
+  readonly botLimit = 25;
+  readonly listLoading = signal<boolean>(false);
+  readonly syncing = signal<boolean>(false);
   readonly error = signal<string>('');
+  botSearch = '';
 
   form: BotConfigPayload = {
     bots_enabled: true,
@@ -420,6 +562,79 @@ export class BotsComponent implements OnInit {
 
   ngOnInit(): void {
     void this.loadStats();
+  }
+
+  switchTab(tab: 'overview' | 'list'): void {
+    this.activeTab.set(tab);
+    if (tab === 'list' && this.botList().length === 0) {
+      void this.loadBotList();
+    }
+  }
+
+  formatHour(hour: number): string {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
+
+  activityPillClass(bot: BotListRow): string {
+    if (!bot.is_currently_online) {
+      return 'pill-muted';
+    }
+    if (bot.current_activity === 'Pokerda' || bot.current_activity === "O'yinda") {
+      return 'pill-emerald';
+    }
+    return 'pill-gold';
+  }
+
+  async loadBotList(): Promise<void> {
+    this.listLoading.set(true);
+    this.error.set('');
+    try {
+      const res = await firstValueFrom(
+        this.api.get<BotListPage>('/api/admin/bots/list', {
+          q: this.botSearch.trim(),
+          limit: this.botLimit,
+          offset: this.botOffset(),
+        }),
+      );
+      this.botList.set(res.items ?? []);
+      this.botTotal.set(res.total ?? 0);
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, "Botlar ro'yxatini yuklab bo'lmadi."));
+    } finally {
+      this.listLoading.set(false);
+    }
+  }
+
+  searchBots(): void {
+    this.botOffset.set(0);
+    void this.loadBotList();
+  }
+
+  prevBotsPage(): void {
+    const next = Math.max(0, this.botOffset() - this.botLimit);
+    this.botOffset.set(next);
+    void this.loadBotList();
+  }
+
+  nextBotsPage(): void {
+    if (this.botOffset() + this.botLimit < this.botTotal()) {
+      this.botOffset.set(this.botOffset() + this.botLimit);
+      void this.loadBotList();
+    }
+  }
+
+  async syncBots(): Promise<void> {
+    this.syncing.set(true);
+    this.error.set('');
+    try {
+      const res = await firstValueFrom(this.api.post<BotSyncResponse>('/api/admin/bots/sync', {}));
+      this.toast.success(`${this.formatInteger(res.synced)} ta bot muvaffaqiyatli sinxronlandi.`);
+      await Promise.all([this.loadStats(), this.loadBotList()]);
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, 'Botlarni sinxronlashda xatolik yuz berdi.'));
+    } finally {
+      this.syncing.set(false);
+    }
   }
 
   formatInteger(value: number): string {

@@ -86,6 +86,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, requireAdminAuth func(http.
 	mux.Handle("POST /api/admin/withdrawals/{id}/approve", requireAdminAuth(http.HandlerFunc(h.handleApproveWithdrawal)))
 	mux.Handle("POST /api/admin/withdrawals/{id}/reject", requireAdminAuth(http.HandlerFunc(h.handleRejectWithdrawal)))
 	mux.Handle("GET /api/admin/bots/stats", requireAdminAuth(http.HandlerFunc(h.handleGetBotStats)))
+	mux.Handle("GET /api/admin/bots/list", requireAdminAuth(http.HandlerFunc(h.handleListBots)))
+	mux.Handle("POST /api/admin/bots/sync", requireAdminAuth(http.HandlerFunc(h.handleSyncBots)))
 	mux.Handle("PATCH /api/admin/bots/config", requireAdminAuth(http.HandlerFunc(h.handleUpdateBotConfig)))
 	mux.Handle("POST /api/admin/bots/unblock-shark/{user_id}", requireAdminAuth(http.HandlerFunc(h.handleUnblockShark)))
 }
@@ -253,8 +255,9 @@ func (h *Handler) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	if search == "" {
 		search = strings.TrimSpace(r.URL.Query().Get("q"))
 	}
+	userType := strings.TrimSpace(r.URL.Query().Get("user_type"))
 
-	page, err := h.service.ListUsers(r.Context(), search, limit, offset)
+	page, err := h.service.ListUsers(r.Context(), search, userType, limit, offset)
 	if err != nil {
 		h.handleError(w, "admin_list_users_failed", err)
 		return
@@ -365,12 +368,60 @@ func (h *Handler) handleRejectWithdrawal(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) handleGetBotStats(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil {
+		writeJSON(w, http.StatusOK, BotStatsResponse{
+			Config:            defaultBotConfigPayload(),
+			RecentLedger:      make([]BotLedgerRow, 0),
+			SharkBlockedUsers: make([]SharkBlockedUser, 0),
+		})
+		return
+	}
 	stats, err := h.service.GetBotStats(r.Context())
 	if err != nil {
 		h.handleError(w, "admin_get_bot_stats_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (h *Handler) handleListBots(w http.ResponseWriter, r *http.Request) {
+	limit, err := parseQueryInt(r.URL.Query().Get("limit"), defaultPageLimit, 1, maxPageLimit)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid limit")
+		return
+	}
+	offset, err := parseQueryInt(r.URL.Query().Get("offset"), 0, 0, 1000000)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid offset")
+		return
+	}
+	search := strings.TrimSpace(r.URL.Query().Get("search"))
+	if search == "" {
+		search = strings.TrimSpace(r.URL.Query().Get("q"))
+	}
+	if h.service == nil {
+		writeJSON(w, http.StatusOK, BotListPage{Items: make([]BotListRow, 0), Limit: limit, Offset: offset})
+		return
+	}
+	page, err := h.service.ListBots(r.Context(), search, limit, offset)
+	if err != nil {
+		h.handleError(w, "admin_list_bots_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) handleSyncBots(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil {
+		writeJSON(w, http.StatusOK, BotSyncResponse{Synced: 0})
+		return
+	}
+	res, err := h.service.SyncBots(r.Context())
+	if err != nil {
+		h.handleError(w, "admin_sync_bots_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) handleUpdateBotConfig(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +459,7 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 		errors.Is(err, ErrInvalidPokerTable),
 		errors.Is(err, ErrInvalidStatusFilter),
 		errors.Is(err, ErrInvalidRejectReason),
+		errors.Is(err, ErrInvalidUserType),
 		errors.Is(err, tournament.ErrInvalidStatusFilter),
 		errors.Is(err, wallet.ErrInvalidTxHash),
 		errors.Is(err, wallet.ErrInvalidAmount),

@@ -154,7 +154,7 @@ func (s *Service) GetActivityTicker(ctx context.Context, limit int) ([]TickerIte
 			  AND m.is_draw = FALSE
 			  AND m.winner_id IS NOT NULL
 			  AND m.finished_at IS NOT NULL
-			  AND mp.payout_amount > 0
+			  AND mp.payout_amount >= 0.15
 			UNION ALL
 			SELECT ph.id AS id,
 			       'poker' AS source,
@@ -167,7 +167,7 @@ func (s *Service) GetActivityTicker(ctx context.Context, limit int) ([]TickerIte
 			JOIN poker_tables pt ON pt.id = ph.table_id
 			JOIN poker_hand_players php ON php.hand_id = ph.id
 			JOIN users u ON u.id = php.user_id
-			WHERE php.payout_amount > php.bet_amount
+			WHERE (php.payout_amount - php.bet_amount) >= 0.15
 		) events
 		ORDER BY finished_at DESC, id DESC
 		LIMIT $1

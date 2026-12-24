@@ -122,19 +122,22 @@ type FinishedMessage struct {
 
 type HouseMatchSettler func(ctx context.Context, matchID int64, gameCode string, humanID int64, botID int64, stake decimal.Decimal, humanPayout decimal.Decimal) error
 
+type OnHumanJoinedHouseTable func(matchID int64, gameCode string, humanID int64, botID int64, stake decimal.Decimal)
+
 type MatchManager struct {
-	pool               *pgxpool.Pool
-	walletService      *wallet.Service
-	cfg                Config
-	logger             *slog.Logger
-	broadcaster        Broadcaster
-	onMatchFinished    OnMatchFinished
-	onMatchTurn        OnMatchTurn
-	onTableCreated     OnTableCreated
-	onHouseMatchTurn   OnMatchTurn
-	onHouseTableCreate OnTableCreated
-	houseMatchSettler  HouseMatchSettler
-	pokerLive          PokerLiveProvider
+	pool                    *pgxpool.Pool
+	walletService           *wallet.Service
+	cfg                     Config
+	logger                  *slog.Logger
+	broadcaster             Broadcaster
+	onMatchFinished         OnMatchFinished
+	onMatchTurn             OnMatchTurn
+	onTableCreated          OnTableCreated
+	onHouseMatchTurn        OnMatchTurn
+	onHouseTableCreate      OnTableCreated
+	onHumanJoinedHouseTable OnHumanJoinedHouseTable
+	houseMatchSettler       HouseMatchSettler
+	pokerLive               PokerLiveProvider
 
 	mu             sync.Mutex
 	factories      map[string]Factory
@@ -238,10 +241,133 @@ func (m *MatchManager) SetOnHouseTableCreated(cb OnTableCreated) {
 	m.onHouseTableCreate = cb
 }
 
+func (m *MatchManager) SetOnHumanJoinedHouseTable(cb OnHumanJoinedHouseTable) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onHumanJoinedHouseTable = cb
+}
+
 func (m *MatchManager) SetHouseMatchSettler(cb HouseMatchSettler) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.houseMatchSettler = cb
+}
+
+func (m *MatchManager) CreateHouseBotWaitingTable(ctx context.Context, botID int64, rawGameCode string, stake decimal.Decimal, rawTimeControlSec int) (int64, error) {
+	if botID <= 0 {
+		return 0, ErrForbidden
+	}
+	gameCode := strings.ToLower(strings.TrimSpace(rawGameCode))
+	if _, ok := m.getFactory(gameCode); !ok {
+		return 0, ErrGameUnavailable
+	}
+	timeControlSec, err := normalizeTimeControl(gameCode, rawTimeControlSec)
+	if err != nil {
+		return 0, err
+	}
+
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin bot waiting table tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var isBot bool
+	if err := tx.QueryRow(ctx, `SELECT is_bot FROM users WHERE id = $1`, botID).Scan(&isBot); err != nil || !isBot {
+		return 0, ErrForbidden
+	}
+
+	gb, err := loadGameBoundsTx(ctx, tx, gameCode, stake)
+	if err != nil {
+		return 0, err
+	}
+	initialMs := int64(timeControlSec) * 1000
+
+	var matchID int64
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO matches (game_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_private, is_bot_only, game_state)
+		VALUES ($1, $2, $3, $4, $4, $5, FALSE, FALSE, '{}'::jsonb)
+		RETURNING id
+	`, gb.id, stake.StringFixed(moneyScale), timeControlSec, initialMs, statusWaiting).Scan(&matchID); err != nil {
+		return 0, fmt.Errorf("insert bot waiting table: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO match_players (match_id, user_id, bet_amount, seat) VALUES ($1, $2, 0, 0)
+	`, matchID, botID); err != nil {
+		return 0, fmt.Errorf("insert bot waiting player: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit bot waiting table: %w", err)
+	}
+	return matchID, nil
+}
+
+func (m *MatchManager) CleanupStaleBotMatches(ctx context.Context, maxAge time.Duration) (int, error) {
+	if m.pool == nil {
+		return 0, nil
+	}
+	if maxAge <= 0 {
+		maxAge = 10 * time.Minute
+	}
+	cutoff := time.Now().UTC().Add(-maxAge)
+
+	staleActiveRows, err := m.pool.Query(ctx, `
+		SELECT id FROM matches
+		WHERE status = $1 AND is_bot_only = TRUE AND created_at < $2
+	`, statusActive, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("query stale bot active matches: %w", err)
+	}
+	var staleActiveIDs []int64
+	for staleActiveRows.Next() {
+		var id int64
+		if scanErr := staleActiveRows.Scan(&id); scanErr == nil {
+			staleActiveIDs = append(staleActiveIDs, id)
+		}
+	}
+	staleActiveRows.Close()
+
+	cleaned := 0
+	for _, id := range staleActiveIDs {
+		am := m.getActiveMatch(id)
+		if am != nil {
+			am.mu.Lock()
+			m.stopTimersLocked(am)
+			am.finished = true
+			am.mu.Unlock()
+			m.removeActiveMatch(am)
+		}
+		tag, execErr := m.pool.Exec(ctx, `
+			UPDATE matches
+			SET status = 'canceled', finished_at = NOW()
+			WHERE id = $1 AND status = $2 AND is_bot_only = TRUE
+		`, id, statusActive)
+		if execErr == nil {
+			cleaned += int(tag.RowsAffected())
+		}
+	}
+
+	tag, err := m.pool.Exec(ctx, `
+		UPDATE matches m
+		SET status = 'canceled', finished_at = NOW()
+		WHERE m.status = $1
+		  AND m.is_private = FALSE
+		  AND m.created_at < $2
+		  AND EXISTS (
+			SELECT 1 FROM match_players mp
+			JOIN users u ON u.id = mp.user_id
+			WHERE mp.match_id = m.id AND u.is_bot = TRUE
+		  )
+	`, statusWaiting, cutoff)
+	if err != nil {
+		return cleaned, fmt.Errorf("cleanup stale bot waiting tables: %w", err)
+	}
+	cleaned += int(tag.RowsAffected())
+	return cleaned, nil
 }
 
 func (m *MatchManager) CreateHouseBotOnlyMatch(ctx context.Context, bot1ID int64, bot2ID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int) (int64, error) {
@@ -619,6 +745,15 @@ func (m *MatchManager) JoinTable(ctx context.Context, matchID int64, joinerID in
 
 	if err := tx.Commit(ctx); err != nil {
 		return MatchInfo{}, fmt.Errorf("commit join table tx: %w", err)
+	}
+
+	if am.botUserID > 0 && am.humanUserID > 0 {
+		m.mu.Lock()
+		cb := m.onHumanJoinedHouseTable
+		m.mu.Unlock()
+		if cb != nil {
+			cb(matchID, gameCode, am.humanUserID, am.botUserID, stake)
+		}
 	}
 
 	m.activateStartedMatch(am, turnUserID, turnSnap)

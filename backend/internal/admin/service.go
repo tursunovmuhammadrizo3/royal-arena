@@ -51,6 +51,7 @@ var (
 	ErrCannotBlockSelf          = errors.New("cannot block your own admin account")
 	ErrInvalidStatusFilter      = errors.New("invalid withdrawal status filter")
 	ErrInvalidRejectReason      = errors.New("Rad etish sababi kamida 3 ta belgidan iborat bo'lishi kerak")
+	ErrInvalidUserType          = errors.New("invalid user_type filter")
 	ErrInsufficientHotWallet    = errors.New("Hot hamyonda mablag' yetarli emas")
 	ErrHotWalletUnavailable     = errors.New("Hot hamyon sozlanmagan")
 	ErrWithdrawalBroadcast      = errors.New("TON tranzaksiyasini yuborishda xatolik yuz berdi")
@@ -119,6 +120,10 @@ type WithdrawalPayoutSender interface {
 	SendTON(ctx context.Context, destination string, amount decimal.Decimal, comment string) (string, error)
 }
 
+type BotSyncer interface {
+	SyncBots(ctx context.Context) (int, error)
+}
+
 type Service struct {
 	pool              *pgxpool.Pool
 	walletService     *wallet.Service
@@ -126,6 +131,7 @@ type Service struct {
 	pokerReloader     PokerTableReloader
 	walletTelemetry   WalletTelemetry
 	withdrawalSender  WithdrawalPayoutSender
+	botSyncer         BotSyncer
 	appEnv            string
 	logger            *slog.Logger
 }
@@ -310,6 +316,10 @@ func (s *Service) SetWithdrawalSender(sender WithdrawalPayoutSender) {
 	s.withdrawalSender = sender
 }
 
+func (s *Service) SetBotSyncer(syncer BotSyncer) {
+	s.botSyncer = syncer
+}
+
 func (s *Service) SetLogger(logger *slog.Logger) {
 	if logger != nil {
 		s.logger = logger
@@ -337,7 +347,7 @@ func (s *Service) GetDashboard(ctx context.Context) (DashboardStats, error) {
 			(SELECT COALESCE(SUM(rake_amount), 0)::text FROM poker_hands WHERE is_bot_only = FALSE),
 			(SELECT COUNT(*) FROM matches WHERE status = 'active' AND is_bot_only = FALSE),
 			(SELECT COUNT(*) FROM poker_table_seats pts JOIN users u ON u.id = pts.user_id WHERE u.is_bot = FALSE),
-			(SELECT COUNT(*) FROM crypto_transfers WHERE direction = 'withdraw' AND status = 'manual_review'),
+			(SELECT COUNT(*) FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'withdraw' AND ct.status = 'manual_review' AND u.is_bot = FALSE),
 			COALESCE((SELECT locked_house_profit::text FROM bot_pool_state WHERE id = 1), '0'),
 			COALESCE((SELECT available_giveback_pool::text FROM bot_pool_state WHERE id = 1), '0'),
 			COALESCE((SELECT reserved_giveback_pool::text FROM bot_pool_state WHERE id = 1), '0'),
@@ -895,7 +905,24 @@ func (s *Service) CancelTournament(ctx context.Context, tournamentID int64) (tou
 	return s.tournamentService.CancelTournament(ctx, tournamentID)
 }
 
-func (s *Service) ListUsers(ctx context.Context, rawQuery string, limit int, offset int) (UsersPage, error) {
+func normalizeUserTypeFilter(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return "humans", nil
+	}
+	switch trimmed {
+	case "humans", "bots", "all":
+		return trimmed, nil
+	default:
+		return "", ErrInvalidUserType
+	}
+}
+
+func (s *Service) ListUsers(ctx context.Context, rawQuery string, userType string, limit int, offset int) (UsersPage, error) {
+	normalizedType, err := normalizeUserTypeFilter(userType)
+	if err != nil {
+		return UsersPage{}, err
+	}
 	query := strings.TrimSpace(rawQuery)
 	likePattern := "%" + escapeLikePattern(query) + "%"
 
@@ -904,12 +931,19 @@ func (s *Service) ListUsers(ctx context.Context, rawQuery string, limit int, off
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
 		LEFT JOIN user_identities ui ON ui.user_id = u.id
-		WHERE $1 = ''
-		   OR COALESCE(u.username, '') ILIKE $2 ESCAPE '\'
-		   OR COALESCE(u.display_name, '') ILIKE $2 ESCAPE '\'
-		   OR u.id::text = $1
-		   OR COALESCE(ui.provider_uid, '') ILIKE $2 ESCAPE '\'
-	`, query, likePattern).Scan(&total); err != nil {
+		WHERE (
+			$3 = 'all'
+			OR ($3 = 'humans' AND u.is_bot = FALSE)
+			OR ($3 = 'bots' AND u.is_bot = TRUE)
+		)
+		AND (
+			$1 = ''
+			OR COALESCE(u.username, '') ILIKE $2 ESCAPE '\'
+			OR COALESCE(u.display_name, '') ILIKE $2 ESCAPE '\'
+			OR u.id::text = $1
+			OR COALESCE(ui.provider_uid, '') ILIKE $2 ESCAPE '\'
+		)
+	`, query, likePattern, normalizedType).Scan(&total); err != nil {
 		return UsersPage{}, fmt.Errorf("count admin users: %w", err)
 	}
 
@@ -922,15 +956,22 @@ func (s *Service) ListUsers(ctx context.Context, rawQuery string, limit int, off
 		LEFT JOIN wallets w ON w.user_id = u.id
 		LEFT JOIN user_identities uit ON uit.user_id = u.id AND uit.provider = 'telegram'
 		LEFT JOIN user_identities uie ON uie.user_id = u.id AND uie.provider = 'email'
-		WHERE $1 = ''
-		   OR COALESCE(u.username, '') ILIKE $2 ESCAPE '\'
-		   OR COALESCE(u.display_name, '') ILIKE $2 ESCAPE '\'
-		   OR u.id::text = $1
-		   OR COALESCE(uit.provider_uid, '') ILIKE $2 ESCAPE '\'
-		   OR COALESCE(uie.provider_uid, '') ILIKE $2 ESCAPE '\'
+		WHERE (
+			$5 = 'all'
+			OR ($5 = 'humans' AND u.is_bot = FALSE)
+			OR ($5 = 'bots' AND u.is_bot = TRUE)
+		)
+		AND (
+			$1 = ''
+			OR COALESCE(u.username, '') ILIKE $2 ESCAPE '\'
+			OR COALESCE(u.display_name, '') ILIKE $2 ESCAPE '\'
+			OR u.id::text = $1
+			OR COALESCE(uit.provider_uid, '') ILIKE $2 ESCAPE '\'
+			OR COALESCE(uie.provider_uid, '') ILIKE $2 ESCAPE '\'
+		)
 		ORDER BY u.id DESC
 		LIMIT $3 OFFSET $4
-	`, query, likePattern, limit, offset)
+	`, query, likePattern, limit, offset, normalizedType)
 	if err != nil {
 		return UsersPage{}, fmt.Errorf("list admin users: %w", err)
 	}
@@ -1025,7 +1066,7 @@ func (s *Service) ListWithdrawals(ctx context.Context, rawStatus string) ([]With
 		       COALESCE(ct.rejection_reason, ''), ct.created_at, ct.updated_at
 		FROM crypto_transfers ct
 		JOIN users u ON u.id = ct.user_id
-		WHERE ct.direction = 'withdraw' AND ($1 = '' OR ct.status = $1)
+		WHERE ct.direction = 'withdraw' AND u.is_bot = FALSE AND ($1 = '' OR ct.status = $1)
 		ORDER BY ct.created_at DESC, ct.id DESC
 	`, status)
 	if err != nil {

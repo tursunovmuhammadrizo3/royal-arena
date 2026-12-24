@@ -453,6 +453,7 @@ export class UsersComponent implements OnInit {
       const page = await firstValueFrom(
         this.api.get<UsersPage>('/api/admin/users', {
           q: this.query.trim(),
+          user_type: 'humans',
           limit: this.limit,
           offset: this.offset(),
         }),

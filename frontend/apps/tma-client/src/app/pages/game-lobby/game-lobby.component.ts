@@ -210,6 +210,11 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       this.historyScope.set('all');
       this.liveMatches.set([]);
       this.historyItems.set([]);
+      const stakeParam = this.route.snapshot.queryParamMap.get('stake')?.trim() ?? '';
+      if (stakeParam && Number(stakeParam) > 0) {
+        this.createStake.set(stakeParam);
+        this.privateStake.set(stakeParam);
+      }
       void this.loadOpenTables(false);
       void this.loadLiveMatches(true);
     });

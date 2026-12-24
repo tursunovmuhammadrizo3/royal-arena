@@ -306,6 +306,11 @@ func TestAllAdminRoutesRequireAdminAuth(t *testing.T) {
 		{http.MethodGet, "/api/admin/withdrawals"},
 		{http.MethodPost, "/api/admin/withdrawals/1/approve"},
 		{http.MethodPost, "/api/admin/withdrawals/1/reject"},
+		{http.MethodGet, "/api/admin/bots/stats"},
+		{http.MethodGet, "/api/admin/bots/list"},
+		{http.MethodPost, "/api/admin/bots/sync"},
+		{http.MethodPatch, "/api/admin/bots/config"},
+		{http.MethodPost, "/api/admin/bots/unblock-shark/1"},
 	}
 
 	for _, rt := range routes {
@@ -327,6 +332,7 @@ func TestHandleErrorMappings(t *testing.T) {
 	}{
 		{ErrInvalidPokerTable, http.StatusBadRequest},
 		{ErrInvalidRejectReason, http.StatusBadRequest},
+		{ErrInvalidUserType, http.StatusBadRequest},
 		{ErrPokerTableNotFound, http.StatusNotFound},
 		{ErrPokerTableNameExists, http.StatusConflict},
 		{ErrPokerTableResizeConflict, http.StatusConflict},
@@ -340,6 +346,79 @@ func TestHandleErrorMappings(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Fatalf("expected %d for %v, got %d", tc.want, tc.err, rec.Code)
 		}
+	}
+}
+
+type stubBotSyncer struct {
+	synced int
+	err    error
+}
+
+func (s *stubBotSyncer) SyncBots(_ context.Context) (int, error) {
+	return s.synced, s.err
+}
+
+func TestBotEndpointsEmptyAndUnit(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := NewService(nil, nil, nil)
+	svc.SetBotSyncer(&stubBotSyncer{synced: 100})
+	h := NewHandler(svc, logger)
+	mux := http.NewServeMux()
+	allow := func(next http.Handler) http.Handler { return next }
+	h.RegisterRoutes(mux, allow)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/bots/stats", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/admin/bots/stats, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var stats BotStatsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatalf("decode bot stats: %v", err)
+	}
+	if stats.RecentLedger == nil || stats.SharkBlockedUsers == nil {
+		t.Fatalf("expected non-nil empty slices in bot stats, got %+v", stats)
+	}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/admin/bots/list?limit=20&offset=0", nil)
+	listRec := httptest.NewRecorder()
+	mux.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/admin/bots/list, got %d", listRec.Code)
+	}
+	var listPage BotListPage
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listPage); err != nil {
+		t.Fatalf("decode bot list: %v", err)
+	}
+	if listPage.Items == nil {
+		t.Fatalf("expected non-nil items in bot list")
+	}
+
+	syncReq := httptest.NewRequest(http.MethodPost, "/api/admin/bots/sync", bytes.NewBufferString(`{}`))
+	syncRec := httptest.NewRecorder()
+	mux.ServeHTTP(syncRec, syncReq)
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/admin/bots/sync, got %d", syncRec.Code)
+	}
+	var syncRes BotSyncResponse
+	if err := json.Unmarshal(syncRec.Body.Bytes(), &syncRes); err != nil || syncRes.Synced != 100 {
+		t.Fatalf("unexpected sync response: %+v err=%v", syncRes, err)
+	}
+
+	for raw, want := range map[string]string{
+		"":       "humans",
+		"humans": "humans",
+		"bots":   "bots",
+		"all":    "all",
+	} {
+		got, err := normalizeUserTypeFilter(raw)
+		if err != nil || got != want {
+			t.Fatalf("normalizeUserTypeFilter(%q) = (%q, %v), want %q", raw, got, err, want)
+		}
+	}
+	if _, err := normalizeUserTypeFilter("robots"); !errors.Is(err, ErrInvalidUserType) {
+		t.Fatalf("expected ErrInvalidUserType, got %v", err)
 	}
 }
 
@@ -770,5 +849,44 @@ func TestAdminIntegrationFlows(t *testing.T) {
 	unblockSharkRec := doReq(http.MethodPost, fmt.Sprintf("/api/admin/bots/unblock-shark/%d", playerID), `{}`)
 	if unblockSharkRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 unblocking shark user, got %d body=%s", unblockSharkRec.Code, unblockSharkRec.Body.String())
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (public_code, username, display_name, role, is_bot)
+		VALUES ($1, $2, 'Bot One', 'player', TRUE)
+		ON CONFLICT (username) DO NOTHING
+	`, "B"+suffix, "bot_test_"+suffix); err != nil {
+		t.Fatalf("seed test bot: %v", err)
+	}
+	humansOnlyRec := doReq(http.MethodGet, "/api/admin/users?search=bot_test_"+suffix+"&user_type=humans", "")
+	if humansOnlyRec.Code != http.StatusOK {
+		t.Fatalf("list humans failed: status=%d", humansOnlyRec.Code)
+	}
+	var humansPage UsersPage
+	if err := json.Unmarshal(humansOnlyRec.Body.Bytes(), &humansPage); err != nil {
+		t.Fatalf("decode humans page: %v", err)
+	}
+	if humansPage.Total != 0 {
+		t.Fatalf("expected 0 humans matching bot username, got %d", humansPage.Total)
+	}
+	botsOnlyRec := doReq(http.MethodGet, "/api/admin/users?search=bot_test_"+suffix+"&user_type=bots", "")
+	if botsOnlyRec.Code != http.StatusOK {
+		t.Fatalf("list bots via users failed: status=%d", botsOnlyRec.Code)
+	}
+	var botsUsersPage UsersPage
+	if err := json.Unmarshal(botsOnlyRec.Body.Bytes(), &botsUsersPage); err != nil {
+		t.Fatalf("decode bots users page: %v", err)
+	}
+	if botsUsersPage.Total != 1 {
+		t.Fatalf("expected 1 bot matching bot username, got %d", botsUsersPage.Total)
+	}
+
+	botsListRec := doReq(http.MethodGet, "/api/admin/bots/list?limit=20&offset=0", "")
+	if botsListRec.Code != http.StatusOK {
+		t.Fatalf("list bots failed: status=%d body=%s", botsListRec.Code, botsListRec.Body.String())
+	}
+	syncRec := doReq(http.MethodPost, "/api/admin/bots/sync", `{}`)
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("sync bots failed: status=%d body=%s", syncRec.Code, syncRec.Body.String())
 	}
 }
