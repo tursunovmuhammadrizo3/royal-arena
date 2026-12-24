@@ -17,6 +17,7 @@ import (
 
 	"pvp-platform/backend/internal/admin"
 	"pvp-platform/backend/internal/auth"
+	"pvp-platform/backend/internal/bots"
 	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/devsim"
@@ -173,21 +174,21 @@ func run() error {
 		matchManager.SetOnMatchFinished(tournamentService.OnMatchFinished)
 		tournament.NewHandler(tournamentService, logger).RegisterRoutes(mux, authService.RequirePlayerAuth)
 
+		botSeedCtx, cancelBotSeed := context.WithTimeout(ctx, 20*time.Second)
+		botRecords, botSeedErr := bots.NewSeeder(pool, logger).Seed(botSeedCtx)
+		cancelBotSeed()
+		if botSeedErr != nil {
+			logger.Error("bots_seed_failed", "error", botSeedErr)
+		} else {
+			botGovernor := bots.NewGovernor(pool)
+			botScheduler := bots.NewScheduler(ctx, pool, botGovernor, matchManager, pokerManager, botRecords, logger)
+			botScheduler.Start()
+			defer botScheduler.Stop()
+		}
+
 		if devSimActive {
-			bot1v1 := devsim.NewMatchBotSimulator(ctx, pool, walletService, matchManager, devsim.MatchBotConfig{}, logger)
-			matchManager.SetOnTableCreated(bot1v1.OnTableCreated)
-			matchManager.SetOnMatchTurn(bot1v1.OnMatchTurn)
-			bot1v1.StartLiveShowcase()
-
-			pokerBots := devsim.NewPokerBotSimulator(ctx, pool, walletService, pokerManager, devsim.PokerBotConfig{}, logger)
-			pokerManager.SetOnPokerTurn(pokerBots.OnPokerTurn)
-			pokerManager.SetOnPokerHandFinished(pokerBots.OnPokerHandFinished)
-
 			devsim.NewHandler(devSeeder, pool, walletService, tournamentService, pokerManager, cfg.Env, cfg.DevSimulation, logger).
 				RegisterRoutes(mux, authService.RequirePlayerAuth)
-
-			defer pokerBots.Stop()
-			defer bot1v1.Stop()
 			logger.Info("devsim_enabled", "data_path", cfg.DevDataPath)
 		}
 

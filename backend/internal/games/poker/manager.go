@@ -67,17 +67,29 @@ type StandResult struct {
 	CashedOut string `json:"cashed_out"`
 }
 
+type HandPlayerSettlement struct {
+	UserID       int64
+	IsBot        bool
+	BetAmount    decimal.Decimal
+	PayoutAmount decimal.Decimal
+}
+
+type HouseHandSettler func(ctx context.Context, tableID int64, handID int64, players []HandPlayerSettlement) error
+
 type Manager struct {
 	pool          *pgxpool.Pool
 	walletService *wallet.Service
 	cfg           ManagerConfig
 	logger        *slog.Logger
 
-	mu                  sync.RWMutex
-	tables              map[int64]*table
-	broadcaster         Broadcaster
-	onPokerTurn         OnPokerTurn
-	onPokerHandFinished OnPokerHandFinished
+	mu                       sync.RWMutex
+	tables                   map[int64]*table
+	broadcaster              Broadcaster
+	onPokerTurn              OnPokerTurn
+	onPokerHandFinished      OnPokerHandFinished
+	onHousePokerTurn         OnPokerTurn
+	onHousePokerHandFinished OnPokerHandFinished
+	houseHandSettler         HouseHandSettler
 }
 
 func NewManager(pool *pgxpool.Pool, walletService *wallet.Service, cfg ManagerConfig, logger *slog.Logger) *Manager {
@@ -114,6 +126,24 @@ func (m *Manager) SetOnPokerTurn(cb OnPokerTurn) {
 func (m *Manager) SetOnPokerHandFinished(cb OnPokerHandFinished) {
 	m.mu.Lock()
 	m.onPokerHandFinished = cb
+	m.mu.Unlock()
+}
+
+func (m *Manager) SetOnHousePokerTurn(cb OnPokerTurn) {
+	m.mu.Lock()
+	m.onHousePokerTurn = cb
+	m.mu.Unlock()
+}
+
+func (m *Manager) SetOnHousePokerHandFinished(cb OnPokerHandFinished) {
+	m.mu.Lock()
+	m.onHousePokerHandFinished = cb
+	m.mu.Unlock()
+}
+
+func (m *Manager) SetHouseHandSettler(cb HouseHandSettler) {
+	m.mu.Lock()
+	m.houseHandSettler = cb
 	m.mu.Unlock()
 }
 
@@ -363,11 +393,11 @@ func (m *Manager) ResolveClientIP(r *http.Request) string {
 }
 
 func (m *Manager) Sit(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool) (TableView, error) {
-	return m.sitInternal(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, false, "", "")
+	return m.sitInternal(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, false, false, "", "")
 }
 
 func (m *Manager) SitWithIP(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool, clientIP string) (TableView, error) {
-	return m.sitInternal(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, false, "", clientIP)
+	return m.sitInternal(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, false, false, "", clientIP)
 }
 
 func (m *Manager) SeatBot(ctx context.Context, tableID int64, seatIndex int, botUserID int64, username string, stack decimal.Decimal) error {
@@ -379,7 +409,40 @@ func (m *Manager) SeatBot(ctx context.Context, tableID int64, seatIndex int, bot
 			return err
 		}
 	}
-	_, err := m.sitInternal(ctx, tableID, botUserID, seatIndex, stack, false, true, username, "")
+	_, err := m.sitInternal(ctx, tableID, botUserID, seatIndex, stack, false, true, false, username, "")
+	return err
+}
+
+func (m *Manager) SeatHouseBot(ctx context.Context, tableID int64, seatIndex int, botUserID int64, username string, stack decimal.Decimal) error {
+	if m.pool != nil {
+		if err := m.verifyBotUser(ctx, botUserID); err != nil {
+			return err
+		}
+	}
+	_, err := m.sitInternal(ctx, tableID, botUserID, seatIndex, stack, false, true, true, username, "")
+	return err
+}
+
+func (m *Manager) ApplyHouseBotAction(ctx context.Context, tableID int64, botUserID int64, action string, amount decimal.Decimal) error {
+	if m.pool != nil {
+		if err := m.verifyBotUser(ctx, botUserID); err != nil {
+			return err
+		}
+	}
+	req := ActionPayload{Action: action}
+	if amount.GreaterThan(decimal.Zero) {
+		val := amount
+		req.Amount = &val
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return ErrInvalidAction
+	}
+	return m.ApplyAction(ctx, tableID, botUserID, raw)
+}
+
+func (m *Manager) LeaveHouseBot(ctx context.Context, tableID int64, botUserID int64) error {
+	_, err := m.Stand(ctx, tableID, botUserID)
 	return err
 }
 
@@ -417,7 +480,7 @@ func (m *Manager) RebuyBot(ctx context.Context, tableID int64, botUserID int64, 
 	return err
 }
 
-func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool, forceBot bool, fallbackUsername string, rawClientIP string) (TableView, error) {
+func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool, forceBot bool, houseVirtual bool, fallbackUsername string, rawClientIP string) (TableView, error) {
 	t := m.getTable(tableID)
 	if t == nil {
 		return TableView{}, ErrTableNotFound
@@ -461,7 +524,7 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 
 	if m.pool != nil {
 		var err error
-		username, displayName, isBot, err = m.persistSit(ctx, tableID, userID, seatIndex, buyIn, autoTopUp)
+		username, displayName, isBot, err = m.persistSit(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, houseVirtual)
 		if err != nil {
 			return TableView{}, err
 		}
@@ -903,7 +966,7 @@ func (m *Manager) onNextHandTimer(tableID int64, expectedGen uint64) {
 	m.handleOutcome(t, out, recipients, views, turnView)
 }
 
-func (m *Manager) persistSit(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool) (string, string, bool, error) {
+func (m *Manager) persistSit(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool, houseVirtual bool) (string, string, bool, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return "", "", false, fmt.Errorf("begin poker sit tx: %w", err)
@@ -962,14 +1025,19 @@ func (m *Manager) persistSit(ctx context.Context, tableID int64, userID int64, s
 		return "", "", false, fmt.Errorf("query poker seat user: %w", err)
 	}
 
-	if err := m.walletService.LockStakeTx(ctx, tx, userID, buyIn, tableID); err != nil {
-		return "", "", false, err
+	lockedBuyIn := buyIn
+	if houseVirtual {
+		lockedBuyIn = decimal.Zero
+	} else {
+		if err := m.walletService.LockStakeTx(ctx, tx, userID, buyIn, tableID); err != nil {
+			return "", "", false, err
+		}
 	}
 
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO poker_table_seats (table_id, seat_index, user_id, locked_buy_in, stack, is_sitting_out, auto_top_up)
-		VALUES ($1, $2, $3, $4, $4, FALSE, $5)
-	`, tableID, seatIndex, userID, formatMoney(buyIn), autoTopUp); err != nil {
+		VALUES ($1, $2, $3, $4, $5, FALSE, $6)
+	`, tableID, seatIndex, userID, formatMoney(lockedBuyIn), formatMoney(buyIn), autoTopUp); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			if pgErr.ConstraintName == "poker_table_seats_table_id_user_id_key" {
@@ -1106,15 +1174,32 @@ func (m *Manager) persistCompletedHand(ctx context.Context, ch *completedHand) e
 		_ = tx.Rollback(ctx)
 	}()
 
+	hasHuman := false
+	hasBot := false
+	for _, p := range ch.players {
+		if p.isBot {
+			hasBot = true
+		} else {
+			hasHuman = true
+		}
+	}
+	isBotOnly := !hasHuman
+
+	rakeToStore := ch.rakeAmount
+	if isBotOnly {
+		rakeToStore = decimal.Zero
+	}
+
 	var handID int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO poker_hands (table_id, hand_number, pot_total, rake_amount, rng_seed_hash, summary_json)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO poker_hands (table_id, hand_number, pot_total, rake_amount, is_bot_only, rng_seed_hash, summary_json)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id
-	`, ch.tableID, ch.handNumber, formatMoney(ch.potTotal), formatMoney(ch.rakeAmount), ch.rngSeedHash, ch.summaryJSON).Scan(&handID); err != nil {
+	`, ch.tableID, ch.handNumber, formatMoney(ch.potTotal), formatMoney(rakeToStore), isBotOnly, ch.rngSeedHash, ch.summaryJSON).Scan(&handID); err != nil {
 		return fmt.Errorf("insert poker hand: %w", err)
 	}
 
+	settlementPlayers := make([]HandPlayerSettlement, 0, len(ch.players))
 	for _, p := range ch.players {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO poker_hand_players (hand_id, user_id, bet_amount, payout_amount)
@@ -1130,9 +1215,16 @@ func (m *Manager) persistCompletedHand(ctx context.Context, ch *completedHand) e
 		`, formatMoney(p.stackAfter), ch.tableID, p.userID); err != nil {
 			return fmt.Errorf("update poker seat stack: %w", err)
 		}
+
+		settlementPlayers = append(settlementPlayers, HandPlayerSettlement{
+			UserID:       p.userID,
+			IsBot:        p.isBot,
+			BetAmount:    p.betAmount,
+			PayoutAmount: p.payoutAmount,
+		})
 	}
 
-	if ch.rakeAmount.GreaterThan(decimal.Zero) {
+	if !isBotOnly && ch.rakeAmount.GreaterThan(decimal.Zero) {
 		for _, p := range ch.players {
 			if p.isBot || !p.betAmount.GreaterThan(decimal.Zero) {
 				continue
@@ -1145,6 +1237,17 @@ func (m *Manager) persistCompletedHand(ctx context.Context, ch *completedHand) e
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit poker hand tx: %w", err)
+	}
+
+	if hasHuman && hasBot {
+		m.mu.RLock()
+		settler := m.houseHandSettler
+		m.mu.RUnlock()
+		if settler != nil {
+			if settleErr := settler(ctx, ch.tableID, handID, settlementPlayers); settleErr != nil {
+				m.logger.Error("poker_house_hand_settler_failed", "table_id", ch.tableID, "hand_id", handID, "error", settleErr)
+			}
+		}
 	}
 	return nil
 }
@@ -1261,26 +1364,31 @@ func (m *Manager) sendState(userID int64, tableID int64, view TableView) {
 }
 
 func (m *Manager) notifyPokerTurn(tableID int64, seatUserID int64, state TableView) {
-	if m.cfg.AppEnv != config.EnvDev || seatUserID <= 0 {
+	if seatUserID <= 0 {
 		return
 	}
 	m.mu.RLock()
-	cb := m.onPokerTurn
+	devCB := m.onPokerTurn
+	houseCB := m.onHousePokerTurn
 	m.mu.RUnlock()
-	if cb != nil {
-		cb(tableID, seatUserID, state)
+	if houseCB != nil {
+		houseCB(tableID, seatUserID, state)
+	}
+	if m.cfg.AppEnv == config.EnvDev && devCB != nil {
+		devCB(tableID, seatUserID, state)
 	}
 }
 
 func (m *Manager) notifyPokerHandFinished(tableID int64, state TableView) {
-	if m.cfg.AppEnv != config.EnvDev {
-		return
-	}
 	m.mu.RLock()
-	cb := m.onPokerHandFinished
+	devCB := m.onPokerHandFinished
+	houseCB := m.onHousePokerHandFinished
 	m.mu.RUnlock()
-	if cb != nil {
-		cb(tableID, state)
+	if houseCB != nil {
+		houseCB(tableID, state)
+	}
+	if m.cfg.AppEnv == config.EnvDev && devCB != nil {
+		devCB(tableID, state)
 	}
 }
 

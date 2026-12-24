@@ -120,16 +120,21 @@ type FinishedMessage struct {
 	State       any    `json:"state"`
 }
 
+type HouseMatchSettler func(ctx context.Context, matchID int64, gameCode string, humanID int64, botID int64, stake decimal.Decimal, humanPayout decimal.Decimal) error
+
 type MatchManager struct {
-	pool            *pgxpool.Pool
-	walletService   *wallet.Service
-	cfg             Config
-	logger          *slog.Logger
-	broadcaster     Broadcaster
-	onMatchFinished OnMatchFinished
-	onMatchTurn     OnMatchTurn
-	onTableCreated  OnTableCreated
-	pokerLive       PokerLiveProvider
+	pool               *pgxpool.Pool
+	walletService      *wallet.Service
+	cfg                Config
+	logger             *slog.Logger
+	broadcaster        Broadcaster
+	onMatchFinished    OnMatchFinished
+	onMatchTurn        OnMatchTurn
+	onTableCreated     OnTableCreated
+	onHouseMatchTurn   OnMatchTurn
+	onHouseTableCreate OnTableCreated
+	houseMatchSettler  HouseMatchSettler
+	pokerLive          PokerLiveProvider
 
 	mu             sync.Mutex
 	factories      map[string]Factory
@@ -147,6 +152,9 @@ type activeMatch struct {
 	stake          decimal.Decimal
 	commissionPct  decimal.Decimal
 	playerIDs      []int64
+	isBotOnly      bool
+	botUserID      int64
+	humanUserID    int64
 	game           GameEngine
 	rngSeed        string
 	rngSeedHash    string
@@ -216,6 +224,251 @@ func (m *MatchManager) SetOnTableCreated(cb OnTableCreated) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onTableCreated = cb
+}
+
+func (m *MatchManager) SetOnHouseMatchTurn(cb OnMatchTurn) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onHouseMatchTurn = cb
+}
+
+func (m *MatchManager) SetOnHouseTableCreated(cb OnTableCreated) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onHouseTableCreate = cb
+}
+
+func (m *MatchManager) SetHouseMatchSettler(cb HouseMatchSettler) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.houseMatchSettler = cb
+}
+
+func (m *MatchManager) CreateHouseBotOnlyMatch(ctx context.Context, bot1ID int64, bot2ID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int) (int64, error) {
+	if bot1ID <= 0 || bot2ID <= 0 || bot1ID == bot2ID {
+		return 0, ErrForbidden
+	}
+	gameCode := strings.ToLower(strings.TrimSpace(rawGameCode))
+	factory, ok := m.getFactory(gameCode)
+	if !ok {
+		return 0, ErrGameUnavailable
+	}
+
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin bot-only match tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var gameID int16
+	if err := tx.QueryRow(ctx, `SELECT id FROM games WHERE code = $1 AND is_active = TRUE`, gameCode).Scan(&gameID); err != nil {
+		return 0, ErrGameUnavailable
+	}
+
+	game := factory()
+	if err := game.Init([]int64{bot1ID, bot2ID}); err != nil {
+		return 0, err
+	}
+	if timeControlSec > 0 {
+		if cg, ok := game.(ClockedGame); ok {
+			if err := cg.SetTimeControl(timeControlSec); err != nil {
+				return 0, err
+			}
+		}
+	}
+	stateJSON, err := game.Serialize()
+	if err != nil {
+		return 0, err
+	}
+	seed, seedHash, err := generateRNGCommitment(stateJSON)
+	if err != nil {
+		return 0, err
+	}
+	tc, whiteMs, blackMs, _ := readClockState(game)
+
+	var matchID int64
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO matches (game_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_private, is_bot_only, rng_seed_hash, game_state)
+		VALUES ($1, $2, $3, $4, $5, $6, FALSE, TRUE, $7, $8)
+		RETURNING id
+	`, gameID, stake.StringFixed(moneyScale), tc, whiteMs, blackMs, statusActive, seedHash, stateJSON).Scan(&matchID); err != nil {
+		return 0, fmt.Errorf("insert bot-only match: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO match_players (match_id, user_id, bet_amount, seat) VALUES ($1, $2, 0, 0), ($1, $3, 0, 1)
+	`, matchID, bot1ID, bot2ID); err != nil {
+		return 0, fmt.Errorf("insert bot-only players: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit bot-only match: %w", err)
+	}
+
+	am := &activeMatch{
+		id:               matchID,
+		gameCode:         gameCode,
+		timeControlSec:   tc,
+		stake:            stake,
+		commissionPct:    decimal.Zero,
+		playerIDs:        []int64{bot1ID, bot2ID},
+		isBotOnly:        true,
+		game:             game,
+		rngSeed:          seed,
+		rngSeedHash:      seedHash,
+		spectators:       make(map[int64]struct{}),
+		disconnectTimers: make(map[int64]*time.Timer),
+		disconnectGen:    make(map[int64]uint64),
+	}
+
+	turnUserID := game.CurrentTurn()
+	turnSnap := newTurnSnapshot(game, turnUserID, stateJSON)
+	m.activateStartedMatch(am, turnUserID, turnSnap)
+	return matchID, nil
+}
+
+func (m *MatchManager) JoinHouseBotTable(ctx context.Context, matchID int64, botUserID int64) error {
+	if botUserID <= 0 {
+		return ErrForbidden
+	}
+
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin house bot join tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var isBot bool
+	if err := tx.QueryRow(ctx, `SELECT is_bot FROM users WHERE id = $1`, botUserID).Scan(&isBot); err != nil || !isBot {
+		return ErrForbidden
+	}
+
+	var (
+		gameCode       string
+		commissionStr  string
+		stakeStr       string
+		timeControlSec int
+		status         string
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT g.code, g.commission_pct::text, m.stake_amount::text, m.time_control_sec, m.status
+		FROM matches m
+		JOIN games g ON g.id = m.game_id
+		WHERE m.id = $1
+		FOR UPDATE
+	`, matchID).Scan(&gameCode, &commissionStr, &stakeStr, &timeControlSec, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMatchNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock match for bot join: %w", err)
+	}
+	if status != statusWaiting {
+		return ErrMatchNotWaiting
+	}
+
+	var creatorID int64
+	if err := tx.QueryRow(ctx, `SELECT user_id FROM match_players WHERE match_id = $1 ORDER BY seat ASC LIMIT 1`, matchID).Scan(&creatorID); err != nil {
+		return fmt.Errorf("query match creator: %w", err)
+	}
+	if creatorID == botUserID {
+		return ErrSelfJoin
+	}
+
+	stake, err := decimal.NewFromString(stakeStr)
+	if err != nil {
+		return err
+	}
+	commissionPct, err := decimal.NewFromString(commissionStr)
+	if err != nil {
+		return err
+	}
+
+	factory, ok := m.getFactory(gameCode)
+	if !ok {
+		return ErrGameUnavailable
+	}
+
+	playerIDs := []int64{creatorID, botUserID}
+	game := factory()
+	if err := game.Init(playerIDs); err != nil {
+		return err
+	}
+	if timeControlSec > 0 {
+		if cg, ok := game.(ClockedGame); ok {
+			if err := cg.SetTimeControl(timeControlSec); err != nil {
+				return err
+			}
+		}
+	}
+	stateJSON, err := game.Serialize()
+	if err != nil {
+		return err
+	}
+	seed, seedHash, err := generateRNGCommitment(stateJSON)
+	if err != nil {
+		return err
+	}
+	tc, whiteMs, blackMs, _ := readClockState(game)
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO match_players (match_id, user_id, bet_amount, seat) VALUES ($1, $2, 0, 1)
+	`, matchID, botUserID); err != nil {
+		return fmt.Errorf("insert bot player: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE matches
+		SET status = $1, time_control_sec = $2, white_time_ms = $3, black_time_ms = $4,
+		    rng_seed_hash = $5, game_state = $6
+		WHERE id = $7
+	`, statusActive, tc, whiteMs, blackMs, seedHash, stateJSON, matchID); err != nil {
+		return fmt.Errorf("activate bot match: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit house bot join: %w", err)
+	}
+
+	am := &activeMatch{
+		id:               matchID,
+		gameCode:         gameCode,
+		timeControlSec:   tc,
+		stake:            stake,
+		commissionPct:    commissionPct,
+		playerIDs:        playerIDs,
+		botUserID:        botUserID,
+		humanUserID:      creatorID,
+		game:             game,
+		rngSeed:          seed,
+		rngSeedHash:      seedHash,
+		spectators:       make(map[int64]struct{}),
+		disconnectTimers: make(map[int64]*time.Timer),
+		disconnectGen:    make(map[int64]uint64),
+	}
+
+	turnUserID := game.CurrentTurn()
+	turnSnap := newTurnSnapshot(game, turnUserID, stateJSON)
+	m.activateStartedMatch(am, turnUserID, turnSnap)
+	return nil
+}
+
+func (m *MatchManager) SubmitHouseBotMove(ctx context.Context, matchID int64, botUserID int64, rawPayload json.RawMessage) error {
+	if m.pool != nil {
+		var isBot bool
+		err := m.pool.QueryRow(ctx, "SELECT is_bot FROM users WHERE id = $1", botUserID).Scan(&isBot)
+		if errors.Is(err, pgx.ErrNoRows) || !isBot {
+			return ErrForbidden
+		}
+		if err != nil {
+			return fmt.Errorf("verify house bot user: %w", err)
+		}
+	}
+	return m.SubmitMove(ctx, matchID, botUserID, rawPayload)
 }
 
 func (m *MatchManager) CreateTable(ctx context.Context, creatorID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int, clientIP string) (TableSummary, error) {
@@ -768,7 +1021,39 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 	}
 
 	_, whiteMs, blackMs, _ := readClockState(am.game)
-	if am.tournamentID > 0 {
+	if am.isBotOnly {
+		var winnerID any
+		if !res.IsDraw && res.WinnerID > 0 {
+			winnerID = res.WinnerID
+		}
+		if _, err := m.pool.Exec(ctx, `
+			UPDATE matches
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = $5, is_draw = $6, finished_at = NOW()
+			WHERE id = $7
+		`, statusFinished, stateJSON, whiteMs, blackMs, winnerID, res.IsDraw, am.id); err != nil {
+			m.logger.Error("persist_bot_only_match_failed", "match_id", am.id, "error", err)
+		}
+	} else if am.botUserID > 0 && am.humanUserID > 0 {
+		humanPayout, err := m.settleBotVsHumanMatch(ctx, am, res, stateJSON, whiteMs, blackMs)
+		if err != nil {
+			am.finished = false
+			m.resetTurnTimerLocked(am)
+			return err
+		}
+		if res.IsDraw {
+			payoutByPlayer[am.humanUserID] = am.stake.StringFixed(moneyScale)
+		} else if res.WinnerID == am.humanUserID {
+			payoutByPlayer[am.humanUserID] = humanPayout.StringFixed(moneyScale)
+		}
+		m.mu.Lock()
+		settler := m.houseMatchSettler
+		m.mu.Unlock()
+		if settler != nil {
+			if settleErr := settler(ctx, am.id, am.gameCode, am.humanUserID, am.botUserID, am.stake, humanPayout); settleErr != nil {
+				m.logger.Error("house_match_settler_failed", "match_id", am.id, "error", settleErr)
+			}
+		}
+	} else if am.tournamentID > 0 {
 		var winnerID any
 		if !res.IsDraw && res.WinnerID > 0 {
 			winnerID = res.WinnerID
@@ -882,6 +1167,85 @@ func (m *MatchManager) settleDraw(ctx context.Context, am *activeMatch, stateJSO
 	}
 
 	return tx.Commit(ctx)
+}
+
+func (m *MatchManager) settleBotVsHumanMatch(ctx context.Context, am *activeMatch, res Result, stateJSON json.RawMessage, whiteMs int64, blackMs int64) (decimal.Decimal, error) {
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("begin bot-vs-human settle tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	humanPayout := decimal.Zero
+	commission := decimal.Zero
+	if res.IsDraw {
+		if err := m.walletService.RefundStakeTx(ctx, tx, am.humanUserID, am.stake, am.id); err != nil {
+			return decimal.Zero, err
+		}
+		humanPayout = am.stake
+		if _, err := tx.Exec(ctx, `
+			UPDATE matches
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = NULL, is_draw = TRUE, finished_at = NOW()
+			WHERE id = $5
+		`, statusFinished, stateJSON, whiteMs, blackMs, am.id); err != nil {
+			return decimal.Zero, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE match_players SET payout_amount = $1 WHERE match_id = $2 AND user_id = $3`, am.stake.StringFixed(moneyScale), am.id, am.humanUserID); err != nil {
+			return decimal.Zero, err
+		}
+	} else if res.WinnerID == am.humanUserID {
+		pot := am.stake.Mul(decimalTwo)
+		commission = pot.Mul(am.commissionPct).Div(decimal.NewFromInt(100)).Round(moneyScale)
+		humanPayout = pot.Sub(commission)
+
+		if err := m.walletService.ConsumeLockedTx(ctx, tx, am.humanUserID, am.stake, "bet", am.id); err != nil {
+			return decimal.Zero, err
+		}
+		if err := m.walletService.CreditBonusTxWithKey(ctx, tx, am.humanUserID, humanPayout, "win", am.id, fmt.Sprintf("match:%d:win:%d", am.id, am.humanUserID)); err != nil {
+			return decimal.Zero, err
+		}
+		if res.WagerEligible {
+			if err := m.walletService.ReduceWagerTx(ctx, tx, am.humanUserID, am.stake); err != nil {
+				return decimal.Zero, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE matches
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = $5, winner_id = $6, finished_at = NOW()
+			WHERE id = $7
+		`, statusFinished, stateJSON, whiteMs, blackMs, commission.StringFixed(moneyScale), am.humanUserID, am.id); err != nil {
+			return decimal.Zero, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE match_players SET payout_amount = $1 WHERE match_id = $2 AND user_id = $3`, humanPayout.StringFixed(moneyScale), am.id, am.humanUserID); err != nil {
+			return decimal.Zero, err
+		}
+	} else {
+		if err := m.walletService.ConsumeLockedTx(ctx, tx, am.humanUserID, am.stake, "bet", am.id); err != nil {
+			return decimal.Zero, err
+		}
+		if res.WagerEligible {
+			if err := m.walletService.ReduceWagerTx(ctx, tx, am.humanUserID, am.stake); err != nil {
+				return decimal.Zero, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE matches
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = $5, finished_at = NOW()
+			WHERE id = $6
+		`, statusFinished, stateJSON, whiteMs, blackMs, am.botUserID, am.id); err != nil {
+			return decimal.Zero, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE match_players SET payout_amount = 0 WHERE match_id = $1 AND user_id = $2`, am.id, am.humanUserID); err != nil {
+			return decimal.Zero, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return decimal.Zero, fmt.Errorf("commit bot-vs-human settle: %w", err)
+	}
+	return humanPayout, nil
 }
 
 func (m *MatchManager) persistWinnerOutcome(ctx context.Context, matchID int64, winnerID int64, loserID int64, stateJSON json.RawMessage, whiteMs int64, blackMs int64, commission decimal.Decimal, payout decimal.Decimal) error {
@@ -1189,26 +1553,31 @@ func (m *MatchManager) getHooks() (Broadcaster, OnMatchFinished) {
 }
 
 func (m *MatchManager) notifyMatchTurn(matchID int64, gameCode string, turnUserID int64, game GameEngine) {
-	if m.cfg.AppEnv != config.EnvDev || turnUserID <= 0 {
+	if turnUserID <= 0 {
 		return
 	}
 	m.mu.Lock()
-	cb := m.onMatchTurn
+	devCB := m.onMatchTurn
+	houseCB := m.onHouseMatchTurn
 	m.mu.Unlock()
-	if cb != nil {
-		cb(matchID, gameCode, turnUserID, game)
+	if houseCB != nil {
+		houseCB(matchID, gameCode, turnUserID, game)
+	}
+	if m.cfg.AppEnv == config.EnvDev && devCB != nil {
+		devCB(matchID, gameCode, turnUserID, game)
 	}
 }
 
 func (m *MatchManager) notifyTableCreated(matchID int64, gameCode string, creatorID int64, stake decimal.Decimal) {
-	if m.cfg.AppEnv != config.EnvDev {
-		return
-	}
 	m.mu.Lock()
-	cb := m.onTableCreated
+	devCB := m.onTableCreated
+	houseCB := m.onHouseTableCreate
 	m.mu.Unlock()
-	if cb != nil {
-		cb(matchID, gameCode, creatorID, stake)
+	if houseCB != nil {
+		houseCB(matchID, gameCode, creatorID, stake)
+	}
+	if m.cfg.AppEnv == config.EnvDev && devCB != nil {
+		devCB(matchID, gameCode, creatorID, stake)
 	}
 }
 

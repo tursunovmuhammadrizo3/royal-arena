@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
-	"pvp-platform/backend/internal/config"
 	"pvp-platform/backend/internal/tournament"
 	"pvp-platform/backend/internal/wallet"
 )
@@ -69,11 +68,28 @@ var (
 		"cashback_pct",
 		"auto_withdraw_limit",
 		"hot_wallet_max_balance",
+		"bots_enabled",
+		"bots_target_online",
+		"bots_giveback_share_pct",
+		"bots_max_single_giveback_share_pct",
+		"bots_max_giveback_per_user_24h",
+		"bots_bootstrap_max_stake",
+		"bots_max_1v1_stake",
+		"bots_max_poker_bb",
+		"bots_ambient_live_matches",
 	}
 
 	pctSettingKeys = []string{
 		"referral_pct",
 		"cashback_pct",
+		"bots_giveback_share_pct",
+		"bots_max_single_giveback_share_pct",
+	}
+
+	intSettingKeys = []string{
+		"bots_target_online",
+		"bots_max_giveback_per_user_24h",
+		"bots_ambient_live_matches",
 	}
 
 	allowedWithdrawStatuses = []string{
@@ -120,6 +136,10 @@ type DashboardStats struct {
 	TotalWithdrawals         string `json:"total_withdrawals"`
 	TotalCommissionRevenue   string `json:"total_commission_revenue"`
 	PlatformCommission       string `json:"platform_commission"`
+	LockedHouseProfit        string `json:"locked_house_profit"`
+	AvailableGivebackPool    string `json:"available_giveback_pool"`
+	ReservedGivebackPool     string `json:"reserved_giveback_pool"`
+	RecoveryDebt             string `json:"recovery_debt"`
 	ActiveMatches            int64  `json:"active_matches"`
 	ActivePokerPlayers       int64  `json:"active_poker_players"`
 	PendingManualWithdrawals int64  `json:"pending_manual_withdrawals"`
@@ -236,6 +256,13 @@ type UsersPage struct {
 	Offset int            `json:"offset"`
 }
 
+type AdjustUserBalanceInput struct {
+	Amount   decimal.Decimal `json:"amount"`
+	Type     string          `json:"type"`
+	AddWager bool            `json:"add_wager"`
+	Note     string          `json:"note"`
+}
+
 type WithdrawalRow struct {
 	ID              int64     `json:"id"`
 	UserID          int64     `json:"user_id"`
@@ -290,26 +317,32 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 }
 
 func (s *Service) GetDashboard(ctx context.Context) (DashboardStats, error) {
-	excludeBots := s.appEnv == config.EnvProd
-
 	var (
 		stats          DashboardStats
 		depositsStr    string
 		withdrawalsStr string
 		commissionStr  string
 		rakeStr        string
+		houseProfitStr string
+		givebackStr    string
+		reservedStr    string
+		debtStr        string
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM users WHERE ($1 = FALSE OR is_bot = FALSE)),
-			(SELECT COALESCE(SUM(amount), 0)::text FROM crypto_transfers WHERE direction = 'in' AND status = 'confirmed'),
-			(SELECT COALESCE(SUM(amount), 0)::text FROM crypto_transfers WHERE direction = 'withdraw' AND status = 'completed'),
-			(SELECT COALESCE(SUM(amount), 0)::text FROM transactions WHERE type = 'commission' AND status = 'completed'),
-			(SELECT COALESCE(SUM(rake_amount), 0)::text FROM poker_hands),
-			(SELECT COUNT(*) FROM matches WHERE status = 'active'),
-			(SELECT COUNT(*) FROM poker_table_seats pts JOIN users u ON u.id = pts.user_id WHERE ($1 = FALSE OR u.is_bot = FALSE)),
-			(SELECT COUNT(*) FROM crypto_transfers WHERE direction = 'withdraw' AND status = 'manual_review')
-	`, excludeBots).Scan(
+			(SELECT COUNT(*) FROM users WHERE is_bot = FALSE),
+			(SELECT COALESCE(SUM(ct.amount), 0)::text FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'in' AND ct.status = 'confirmed' AND u.is_bot = FALSE),
+			(SELECT COALESCE(SUM(ct.amount), 0)::text FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'withdraw' AND ct.status = 'completed' AND u.is_bot = FALSE),
+			(SELECT COALESCE(SUM(t.amount), 0)::text FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.type = 'commission' AND t.status = 'completed' AND u.is_bot = FALSE),
+			(SELECT COALESCE(SUM(rake_amount), 0)::text FROM poker_hands WHERE is_bot_only = FALSE),
+			(SELECT COUNT(*) FROM matches WHERE status = 'active' AND is_bot_only = FALSE),
+			(SELECT COUNT(*) FROM poker_table_seats pts JOIN users u ON u.id = pts.user_id WHERE u.is_bot = FALSE),
+			(SELECT COUNT(*) FROM crypto_transfers WHERE direction = 'withdraw' AND status = 'manual_review'),
+			COALESCE((SELECT locked_house_profit::text FROM bot_pool_state WHERE id = 1), '0'),
+			COALESCE((SELECT available_giveback_pool::text FROM bot_pool_state WHERE id = 1), '0'),
+			COALESCE((SELECT reserved_giveback_pool::text FROM bot_pool_state WHERE id = 1), '0'),
+			COALESCE((SELECT recovery_debt::text FROM bot_pool_state WHERE id = 1), '0')
+	`).Scan(
 		&stats.TotalUsers,
 		&depositsStr,
 		&withdrawalsStr,
@@ -318,6 +351,10 @@ func (s *Service) GetDashboard(ctx context.Context) (DashboardStats, error) {
 		&stats.ActiveMatches,
 		&stats.ActivePokerPlayers,
 		&stats.PendingManualWithdrawals,
+		&houseProfitStr,
+		&givebackStr,
+		&reservedStr,
+		&debtStr,
 	)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("query dashboard stats: %w", err)
@@ -339,12 +376,32 @@ func (s *Service) GetDashboard(ctx context.Context) (DashboardStats, error) {
 	if err != nil {
 		return DashboardStats{}, err
 	}
+	houseProfit, err := parseDecimalValue(houseProfitStr)
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	givebackPool, err := parseDecimalValue(givebackStr)
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	reservedPool, err := parseDecimalValue(reservedStr)
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	recoveryDebt, err := parseDecimalValue(debtStr)
+	if err != nil {
+		return DashboardStats{}, err
+	}
 
 	totalRevenue := matchCommission.Add(pokerRake)
 	stats.TotalDeposits = deposits.StringFixed(moneyScale)
 	stats.TotalWithdrawals = withdrawals.StringFixed(moneyScale)
 	stats.TotalCommissionRevenue = totalRevenue.StringFixed(moneyScale)
 	stats.PlatformCommission = stats.TotalCommissionRevenue
+	stats.LockedHouseProfit = houseProfit.StringFixed(moneyScale)
+	stats.AvailableGivebackPool = givebackPool.StringFixed(moneyScale)
+	stats.ReservedGivebackPool = reservedPool.StringFixed(moneyScale)
+	stats.RecoveryDebt = recoveryDebt.StringFixed(moneyScale)
 
 	hotBalance := decimal.Zero
 	if s.walletTelemetry != nil {
@@ -941,6 +998,20 @@ func (s *Service) SetUserBlocked(ctx context.Context, adminUserID int64, targetU
 	return nil
 }
 
+func (s *Service) AdjustUserBalance(ctx context.Context, targetUserID int64, input AdjustUserBalanceInput) (wallet.AdminBalanceResult, error) {
+	if targetUserID <= 0 {
+		return wallet.AdminBalanceResult{}, ErrUserNotFound
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)", targetUserID).Scan(&exists); err != nil {
+		return wallet.AdminBalanceResult{}, fmt.Errorf("check user exists: %w", err)
+	}
+	if !exists {
+		return wallet.AdminBalanceResult{}, ErrUserNotFound
+	}
+	return s.walletService.AdminAdjustBalance(ctx, targetUserID, input.Amount, input.Type, input.AddWager, input.Note)
+}
+
 func (s *Service) ListWithdrawals(ctx context.Context, rawStatus string) ([]WithdrawalRow, error) {
 	status := strings.ToLower(strings.TrimSpace(rawStatus))
 	if status != "" && !slices.Contains(allowedWithdrawStatuses, status) {
@@ -1235,7 +1306,24 @@ func validateSettingValue(key string, rawValue string) (string, error) {
 		return "", ErrInvalidSetting
 	}
 
-	parsed, err := decimal.NewFromString(strings.TrimSpace(rawValue))
+	trimmed := strings.TrimSpace(rawValue)
+	if key == "bots_enabled" {
+		lower := strings.ToLower(trimmed)
+		if lower != "true" && lower != "false" {
+			return "", ErrInvalidSetting
+		}
+		return lower, nil
+	}
+
+	if slices.Contains(intSettingKeys, key) {
+		v, err := strconv.Atoi(trimmed)
+		if err != nil || v < 0 || v > 10000 {
+			return "", ErrInvalidSetting
+		}
+		return strconv.Itoa(v), nil
+	}
+
+	parsed, err := decimal.NewFromString(trimmed)
 	if err != nil {
 		return "", ErrInvalidSetting
 	}

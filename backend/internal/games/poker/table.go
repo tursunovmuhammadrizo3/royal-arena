@@ -88,7 +88,7 @@ type SeatView struct {
 	UserID           int64    `json:"user_id,omitempty"`
 	Username         string   `json:"username,omitempty"`
 	DisplayName      string   `json:"display_name,omitempty"`
-	IsBot            bool     `json:"is_bot,omitempty"`
+	IsBot            bool     `json:"-"`
 	Stack            string   `json:"stack,omitempty"`
 	StreetBet        string   `json:"street_bet,omitempty"`
 	HandBet          string   `json:"hand_bet,omitempty"`

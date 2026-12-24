@@ -728,4 +728,47 @@ func TestAdminIntegrationFlows(t *testing.T) {
 	if blockRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 blocking player, got %d", blockRec.Code)
 	}
+
+	creditRec := doReq(http.MethodPost, fmt.Sprintf("/api/admin/users/%d/balance", playerID), `{"amount":"15.5","type":"credit","add_wager":true,"note":"audit_credit"}`)
+	if creditRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 crediting user balance, got %d body=%s", creditRec.Code, creditRec.Body.String())
+	}
+	debitRec := doReq(http.MethodPost, fmt.Sprintf("/api/admin/users/%d/balance", playerID), `{"amount":"5.5","type":"debit","add_wager":false,"note":"audit_debit"}`)
+	if debitRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 debiting user balance, got %d body=%s", debitRec.Code, debitRec.Body.String())
+	}
+	overDebitRec := doReq(http.MethodPost, fmt.Sprintf("/api/admin/users/%d/balance", playerID), `{"amount":"99999","type":"debit","add_wager":false,"note":"audit_over_debit"}`)
+	if overDebitRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on negative balance debit, got %d body=%s", overDebitRec.Code, overDebitRec.Body.String())
+	}
+
+	botStatsRec := doReq(http.MethodGet, "/api/admin/bots/stats", "")
+	if botStatsRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/admin/bots/stats, got %d body=%s", botStatsRec.Code, botStatsRec.Body.String())
+	}
+	var botStats BotStatsResponse
+	if err := json.Unmarshal(botStatsRec.Body.Bytes(), &botStats); err != nil {
+		t.Fatalf("decode bot stats: %v", err)
+	}
+
+	badBotCfgRec := doReq(http.MethodPatch, "/api/admin/bots/config", `{"bots_giveback_share_pct":"40.0"}`)
+	if badBotCfgRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for out-of-range giveback share pct, got %d", badBotCfgRec.Code)
+	}
+	goodBotCfgRec := doReq(http.MethodPatch, "/api/admin/bots/config", `{"bots_enabled":true,"bots_giveback_share_pct":"82.5","bots_max_single_giveback_share_pct":"20.0"}`)
+	if goodBotCfgRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 updating bot config, got %d body=%s", goodBotCfgRec.Code, goodBotCfgRec.Body.String())
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO human_bot_profile (user_id, consecutive_wins_vs_apex, shark_blocked_until)
+		VALUES ($1, 3, NOW() + INTERVAL '24 hours')
+		ON CONFLICT (user_id) DO UPDATE SET consecutive_wins_vs_apex = 3, shark_blocked_until = NOW() + INTERVAL '24 hours'
+	`, playerID); err != nil {
+		t.Fatalf("seed shark block: %v", err)
+	}
+	unblockSharkRec := doReq(http.MethodPost, fmt.Sprintf("/api/admin/bots/unblock-shark/%d", playerID), `{}`)
+	if unblockSharkRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 unblocking shark user, got %d body=%s", unblockSharkRec.Code, unblockSharkRec.Body.String())
+	}
 }

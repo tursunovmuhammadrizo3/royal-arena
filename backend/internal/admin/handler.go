@@ -81,9 +81,13 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, requireAdminAuth func(http.
 	mux.Handle("POST /api/admin/tournaments/{id}/cancel", requireAdminAuth(http.HandlerFunc(h.handleCancelTournament)))
 	mux.Handle("GET /api/admin/users", requireAdminAuth(http.HandlerFunc(h.handleListUsers)))
 	mux.Handle("PATCH /api/admin/users/{id}/block", requireAdminAuth(http.HandlerFunc(h.handleBlockUser)))
+	mux.Handle("POST /api/admin/users/{id}/balance", requireAdminAuth(http.HandlerFunc(h.handleAdjustUserBalance)))
 	mux.Handle("GET /api/admin/withdrawals", requireAdminAuth(http.HandlerFunc(h.handleListWithdrawals)))
 	mux.Handle("POST /api/admin/withdrawals/{id}/approve", requireAdminAuth(http.HandlerFunc(h.handleApproveWithdrawal)))
 	mux.Handle("POST /api/admin/withdrawals/{id}/reject", requireAdminAuth(http.HandlerFunc(h.handleRejectWithdrawal)))
+	mux.Handle("GET /api/admin/bots/stats", requireAdminAuth(http.HandlerFunc(h.handleGetBotStats)))
+	mux.Handle("PATCH /api/admin/bots/config", requireAdminAuth(http.HandlerFunc(h.handleUpdateBotConfig)))
+	mux.Handle("POST /api/admin/bots/unblock-shark/{user_id}", requireAdminAuth(http.HandlerFunc(h.handleUnblockShark)))
 }
 
 func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -284,6 +288,27 @@ func (h *Handler) handleBlockUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, blockUserResponse{ID: targetID, IsBlocked: *req.IsBlocked})
 }
 
+func (h *Handler) handleAdjustUserBalance(w http.ResponseWriter, r *http.Request) {
+	targetID, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+
+	var req AdjustUserBalanceInput
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	res, err := h.service.AdjustUserBalance(r.Context(), targetID, req)
+	if err != nil {
+		h.handleError(w, "admin_adjust_user_balance_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *Handler) handleListWithdrawals(w http.ResponseWriter, r *http.Request) {
 	items, err := h.service.ListWithdrawals(r.Context(), r.URL.Query().Get("status"))
 	if err != nil {
@@ -339,6 +364,42 @@ func (h *Handler) handleRejectWithdrawal(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (h *Handler) handleGetBotStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := h.service.GetBotStats(r.Context())
+	if err != nil {
+		h.handleError(w, "admin_get_bot_stats_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (h *Handler) handleUpdateBotConfig(w http.ResponseWriter, r *http.Request) {
+	var req BotConfigUpdateInput
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	cfg, err := h.service.UpdateBotConfig(r.Context(), req)
+	if err != nil {
+		h.handleError(w, "admin_update_bot_config_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (h *Handler) handleUnblockShark(w http.ResponseWriter, r *http.Request) {
+	userID, err := parsePositiveID(r.PathValue("user_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	if err := h.service.UnblockSharkUser(r.Context(), userID); err != nil {
+		h.handleError(w, "admin_unblock_shark_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, unblockSharkResponse{UserID: userID, Unblocked: true})
+}
+
 func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error) {
 	switch {
 	case errors.Is(err, ErrInvalidSetting),
@@ -348,14 +409,17 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 		errors.Is(err, ErrInvalidStatusFilter),
 		errors.Is(err, ErrInvalidRejectReason),
 		errors.Is(err, tournament.ErrInvalidStatusFilter),
-		errors.Is(err, wallet.ErrInvalidTxHash):
+		errors.Is(err, wallet.ErrInvalidTxHash),
+		errors.Is(err, wallet.ErrInvalidAmount),
+		errors.Is(err, wallet.ErrInvalidBalanceOperation):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrGameNotFound),
 		errors.Is(err, ErrGameInactive),
 		errors.Is(err, ErrPokerTableNotFound),
 		errors.Is(err, ErrUserNotFound),
 		errors.Is(err, tournament.ErrTournamentNotFound),
-		errors.Is(err, wallet.ErrTransferNotFound):
+		errors.Is(err, wallet.ErrTransferNotFound),
+		errors.Is(err, wallet.ErrWalletNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrPokerTableNameExists),
 		errors.Is(err, ErrPokerTableResizeConflict),
@@ -364,6 +428,7 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 		errors.Is(err, tournament.ErrTournamentNotCanceled),
 		errors.Is(err, wallet.ErrTransferNotPending),
 		errors.Is(err, wallet.ErrDuplicateTxHash),
+		errors.Is(err, wallet.ErrInsufficientBalance),
 		errors.Is(err, wallet.ErrInsufficientLockedBalance):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrHotWalletUnavailable):

@@ -2,7 +2,15 @@ import { DatePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { AdminUserRow, ApiService, BlockUserResponse, ToastService, TonPipe, UsersPage } from '@shared';
+import {
+  AdjustUserBalanceResponse,
+  AdminUserRow,
+  ApiService,
+  BlockUserResponse,
+  ToastService,
+  TonPipe,
+  UsersPage,
+} from '@shared';
 import { AdminAuthService, formatRoleLabel } from '../../core/admin-auth.service';
 import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../core/format';
 import { AdminModalComponent } from '../../shared/admin-modal.component';
@@ -135,19 +143,29 @@ import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.compo
                       </span>
                     </td>
                     <td class="is-right">
-                      @if (isSelf(user)) {
-                        <span class="text-xs text-[var(--text-muted)]">Siz</span>
-                      } @else {
+                      <div class="inline-flex items-center justify-end gap-2">
                         <button
                           type="button"
                           [disabled]="busyId() === user.id"
-                          (click)="openBlockModal(user)"
-                          class="admin-btn admin-btn-sm"
-                          [class]="user.is_blocked ? 'admin-btn-success-soft' : 'admin-btn-danger'"
+                          (click)="openBalanceModal(user)"
+                          class="admin-btn admin-btn-secondary admin-btn-sm"
                         >
-                          {{ user.is_blocked ? 'Blokdan chiqarish' : 'Bloklash' }}
+                          Balans
                         </button>
-                      }
+                        @if (isSelf(user)) {
+                          <span class="text-xs text-[var(--text-muted)]">Siz</span>
+                        } @else {
+                          <button
+                            type="button"
+                            [disabled]="busyId() === user.id"
+                            (click)="openBlockModal(user)"
+                            class="admin-btn admin-btn-sm"
+                            [class]="user.is_blocked ? 'admin-btn-success-soft' : 'admin-btn-danger'"
+                          >
+                            {{ user.is_blocked ? 'Blokdan chiqarish' : 'Bloklash' }}
+                          </button>
+                        }
+                      </div>
                     </td>
                   </tr>
                 } @empty {
@@ -186,6 +204,115 @@ import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.compo
           </div>
         </div>
       </div>
+
+      <app-admin-modal
+        [open]="!!balanceUser()"
+        title="Foydalanuvchi balansini o‘zgartirish"
+        [subtitle]="balanceUser() ? '#' + balanceUser()!.id + ' · ' + (balanceUser()!.username || 'Nomsiz') : ''"
+        maxWidth="460px"
+        [busy]="balanceBusy()"
+        (closed)="closeBalanceModal()"
+      >
+        @if (balanceUser(); as target) {
+          <form id="adjustBalanceForm" (ngSubmit)="submitBalanceAdjustment()" class="space-y-4 text-sm">
+            @if (balanceError()) {
+              <div class="admin-alert admin-alert-danger" role="alert">
+                <span>{{ balanceError() }}</span>
+              </div>
+            }
+
+            <div class="rounded-xl bg-[var(--bg-inset)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+              Joriy balans:
+              <span class="ml-1 font-semibold text-[var(--accent-emerald)] num">{{ target.balance | ton:'grouped' }} TON</span>
+              <span class="mx-2 text-[var(--text-muted)]">·</span>
+              Wager:
+              <span class="ml-1 font-semibold text-[var(--accent-gold)] num">{{ target.wager_remaining | ton:'grouped' }} TON</span>
+            </div>
+
+            <div>
+              <label class="admin-label">Amaliyot turi</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  (click)="balanceType = 'credit'"
+                  class="admin-btn"
+                  [class]="balanceType === 'credit' ? 'admin-btn-primary' : 'admin-btn-secondary'"
+                >
+                  To‘ldirish (+)
+                </button>
+                <button
+                  type="button"
+                  (click)="balanceType = 'debit'"
+                  class="admin-btn"
+                  [class]="balanceType === 'debit' ? 'admin-btn-danger' : 'admin-btn-secondary'"
+                >
+                  Yechish (-)
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label class="admin-label" for="balanceAmountInput">Miqdor (TON)</label>
+              <input
+                id="balanceAmountInput"
+                name="balanceAmount"
+                type="number"
+                step="0.01"
+                min="0.000000001"
+                required
+                [(ngModel)]="balanceAmount"
+                placeholder="Masalan: 10.50"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            @if (balanceType === 'credit') {
+              <label class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  name="balanceAddWager"
+                  [(ngModel)]="balanceAddWager"
+                  class="h-4 w-4 accent-[var(--accent-emerald)]"
+                />
+                <span>Wager talabini qo‘shish (1x aylantirish)</span>
+              </label>
+            }
+
+            <div>
+              <label class="admin-label" for="balanceNoteInput">Izoh</label>
+              <input
+                id="balanceNoteInput"
+                name="balanceNote"
+                type="text"
+                maxlength="200"
+                [(ngModel)]="balanceNote"
+                placeholder="Masalan: Bonus yoki qo‘lda tuzatish"
+                class="admin-input w-full"
+              />
+            </div>
+          </form>
+        }
+
+        <div modal-actions class="flex items-center gap-2">
+          <button
+            type="button"
+            [disabled]="balanceBusy()"
+            (click)="closeBalanceModal()"
+            class="admin-btn admin-btn-secondary"
+          >
+            Bekor qilish
+          </button>
+          <button
+            type="submit"
+            form="adjustBalanceForm"
+            [disabled]="balanceBusy()"
+            class="admin-btn"
+            [class]="balanceType === 'debit' ? 'admin-btn-danger' : 'admin-btn-primary'"
+          >
+            {{ balanceBusy() ? 'Saqlanmoqda...' : balanceType === 'debit' ? 'Balansdan yechish' : 'Balansga qo‘shish' }}
+          </button>
+        </div>
+      </app-admin-modal>
 
       <app-admin-modal
         [open]="!!confirmUser()"
@@ -264,10 +391,17 @@ export class UsersComponent implements OnInit {
   readonly loading = signal<boolean>(false);
   readonly busyId = signal<number | null>(null);
   readonly confirmUser = signal<AdminUserRow | null>(null);
+  readonly balanceUser = signal<AdminUserRow | null>(null);
+  readonly balanceBusy = signal<boolean>(false);
+  readonly balanceError = signal<string>('');
   readonly error = signal<string>('');
   readonly modalError = signal<string>('');
 
   query = '';
+  balanceType: 'credit' | 'debit' = 'credit';
+  balanceAmount = '';
+  balanceAddWager = false;
+  balanceNote = '';
 
   ngOnInit(): void {
     void this.loadUsers();
@@ -335,6 +469,71 @@ export class UsersComponent implements OnInit {
   openBlockModal(user: AdminUserRow): void {
     this.modalError.set('');
     this.confirmUser.set(user);
+  }
+
+  openBalanceModal(user: AdminUserRow): void {
+    this.balanceError.set('');
+    this.balanceType = 'credit';
+    this.balanceAmount = '';
+    this.balanceAddWager = false;
+    this.balanceNote = '';
+    this.balanceUser.set(user);
+  }
+
+  closeBalanceModal(): void {
+    if (this.balanceBusy()) {
+      return;
+    }
+    this.balanceError.set('');
+    this.balanceUser.set(null);
+  }
+
+  async submitBalanceAdjustment(): Promise<void> {
+    const user = this.balanceUser();
+    if (!user) {
+      return;
+    }
+    const rawAmount = String(this.balanceAmount ?? '').trim();
+    const numericAmount = Number(rawAmount);
+    if (!rawAmount || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      this.balanceError.set('Miqdor 0 dan katta bo‘lishi kerak.');
+      return;
+    }
+
+    this.balanceError.set('');
+    this.balanceBusy.set(true);
+    try {
+      const updated = await firstValueFrom(
+        this.api.post<AdjustUserBalanceResponse>(`/api/admin/users/${user.id}/balance`, {
+          amount: rawAmount,
+          type: this.balanceType,
+          add_wager: this.balanceType === 'credit' && this.balanceAddWager,
+          note: this.balanceNote.trim(),
+        }),
+      );
+      this.users.update((list) =>
+        list.map((item) =>
+          item.id === updated.user_id
+            ? {
+                ...item,
+                balance: updated.balance,
+                locked_balance: updated.locked_balance,
+                wager_remaining: updated.wager_remaining,
+              }
+            : item,
+        ),
+      );
+      this.balanceUser.set(null);
+      this.toast.success(
+        this.balanceType === 'credit'
+          ? `Foydalanuvchi #${updated.user_id} balansiga mablag‘ qo‘shildi.`
+          : `Foydalanuvchi #${updated.user_id} balansidan mablag‘ yechildi.`,
+      );
+    } catch (err) {
+      this.balanceError.set(extractErrorMessage(err, 'Balansni o‘zgartirib bo‘lmadi.'));
+    } finally {
+      this.balanceBusy.set(false);
+    }
   }
 
   closeBlockModal(): void {

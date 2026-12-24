@@ -153,3 +153,94 @@ export interface WithdrawalActionResponse {
   tx_hash?: string;
   reason?: string;
 }
+
+export interface AdjustUserBalanceRequest {
+  amount: string;
+  type: 'credit' | 'debit';
+  add_wager: boolean;
+  note: string;
+}
+
+export interface AdjustUserBalanceResponse {
+  user_id: number;
+  balance: string;
+  locked_balance: string;
+  wager_remaining: string;
+}
+
+export interface BotLedgerRow {
+  id: number;
+  game_code: string;
+  reference_type: string;
+  reference_id: number;
+  human_user_id: number;
+  human_username: string;
+  bot_user_id: number;
+  bot_username: string;
+  human_bet: string;
+  human_payout: string;
+  house_net_delta: string;
+  locked_profit_delta: string;
+  giveback_pool_delta: string;
+  skill_mode_used: string;
+  was_reserved_giveback: boolean;
+  created_at: string;
+}
+
+export interface SharkBlockedUser {
+  user_id: number;
+  username: string;
+  matches_vs_bots: number;
+  wins_vs_bots: number;
+  consecutive_wins_vs_apex: number;
+  net_profit_vs_bots: string;
+  shark_blocked_until: string;
+}
+
+export interface BotConfigPayload {
+  bots_enabled: boolean;
+  bots_target_online: number;
+  bots_giveback_share_pct: string;
+  bots_max_single_giveback_share_pct: string;
+  bots_max_giveback_per_user_24h: number;
+  bots_bootstrap_max_stake: string;
+  bots_max_1v1_stake: string;
+  bots_max_poker_bb: string;
+  bots_ambient_live_matches: number;
+}
+
+export interface BotConfigUpdateRequest {
+  bots_enabled?: boolean;
+  bots_target_online?: number;
+  bots_giveback_share_pct?: string;
+  bots_max_single_giveback_share_pct?: string;
+  bots_max_giveback_per_user_24h?: number;
+  bots_bootstrap_max_stake?: string;
+  bots_max_1v1_stake?: string;
+  bots_max_poker_bb?: string;
+  bots_ambient_live_matches?: number;
+}
+
+export interface BotStatsResponse {
+  bots_enabled: boolean;
+  total_bots: number;
+  currently_online_bots: number;
+  active_bot_poker_seats: number;
+  active_bot_vs_human_matches: number;
+  active_ambient_matches: number;
+  total_bot_wins: string;
+  total_bot_losses: string;
+  locked_house_profit: string;
+  available_giveback_pool: string;
+  reserved_giveback_pool: string;
+  recovery_debt: string;
+  giveback_share_pct: string;
+  config: BotConfigPayload;
+  recent_ledger: BotLedgerRow[];
+  shark_blocked_users: SharkBlockedUser[];
+}
+
+export interface UnblockSharkResponse {
+  user_id: number;
+  unblocked: boolean;
+}

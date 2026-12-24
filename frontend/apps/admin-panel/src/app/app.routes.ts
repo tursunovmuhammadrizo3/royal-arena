@@ -42,6 +42,10 @@ export const routes: Routes = [
         path: 'users',
         loadComponent: () => import('./pages/users/users.component').then((m) => m.UsersComponent),
       },
+      {
+        path: 'bots',
+        loadComponent: () => import('./pages/bots/bots.component').then((m) => m.BotsComponent),
+      },
     ],
   },
   { path: '**', redirectTo: 'dashboard' },

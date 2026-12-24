@@ -27,6 +27,8 @@ const (
 	txTypeWithdraw       = "withdraw"
 	txTypeWithdrawRefund = "withdraw_refund"
 	txTypePokerCashOut   = "poker_cash_out"
+	txTypeAdminCredit    = "admin_credit"
+	txTypeAdminDebit     = "admin_debit"
 
 	statusCompleted    = "completed"
 	statusPending      = "pending"
@@ -45,6 +47,7 @@ const (
 
 var (
 	ErrInvalidAmount             = errors.New("amount must be positive with at most 9 decimal places")
+	ErrInvalidBalanceOperation   = errors.New("balance operation must be credit or debit")
 	ErrInvalidCommission         = errors.New("commission percent must be between 0 and 100")
 	ErrInvalidMatchPlayers       = errors.New("players must be distinct valid users")
 	ErrInvalidDestinationAddress = errors.New("invalid destination address")
@@ -108,6 +111,13 @@ type SettlementResult struct {
 	Pot          decimal.Decimal
 	Commission   decimal.Decimal
 	WinnerPayout decimal.Decimal
+}
+
+type AdminBalanceResult struct {
+	UserID         int64  `json:"user_id"`
+	Balance        string `json:"balance"`
+	LockedBalance  string `json:"locked_balance"`
+	WagerRemaining string `json:"wager_remaining"`
 }
 
 type walletState struct {
@@ -282,6 +292,67 @@ func (s *Service) CreditBonusTx(ctx context.Context, tx pgx.Tx, userID int64, am
 
 func (s *Service) CreditBonusTxWithKey(ctx context.Context, tx pgx.Tx, userID int64, amount decimal.Decimal, txType string, referenceID int64, idempotencyKey string) error {
 	return creditBalanceTx(ctx, tx, userID, amount, txType, referenceID, false, strings.TrimSpace(idempotencyKey))
+}
+
+func (s *Service) AdminAdjustBalance(ctx context.Context, userID int64, amount decimal.Decimal, opType string, addWager bool, note string) (AdminBalanceResult, error) {
+	if userID <= 0 {
+		return AdminBalanceResult{}, ErrWalletNotFound
+	}
+	if err := validatePositiveAmount(amount); err != nil {
+		return AdminBalanceResult{}, err
+	}
+	normalizedOp := strings.ToLower(strings.TrimSpace(opType))
+	if normalizedOp != "credit" && normalizedOp != "debit" {
+		return AdminBalanceResult{}, ErrInvalidBalanceOperation
+	}
+	trimmedNote := strings.TrimSpace(note)
+	if len(trimmedNote) > 500 {
+		trimmedNote = trimmedNote[:500]
+	}
+
+	var result AdminBalanceResult
+	err := s.runInTx(ctx, func(tx pgx.Tx) error {
+		w, err := lockWallet(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+
+		txType := txTypeAdminCredit
+		if normalizedOp == "credit" {
+			w.balance = w.balance.Add(amount)
+			if addWager {
+				w.wagerRemaining = w.wagerRemaining.Add(amount)
+			}
+		} else {
+			if w.balance.LessThan(amount) {
+				return ErrInsufficientBalance
+			}
+			w.balance = w.balance.Sub(amount)
+			txType = txTypeAdminDebit
+		}
+
+		if err := updateWallet(ctx, tx, w); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO transactions (user_id, type, amount, balance_after, reference_id, status, note)
+			VALUES ($1, $2, $3, $4, NULL, $5, $6)
+		`, userID, txType, formatMoney(amount), formatMoney(w.balance), statusCompleted, trimmedNote); err != nil {
+			return fmt.Errorf("insert admin balance transaction: %w", err)
+		}
+
+		result = AdminBalanceResult{
+			UserID:         userID,
+			Balance:        formatMoney(w.balance),
+			LockedBalance:  formatMoney(w.lockedBalance),
+			WagerRemaining: formatMoney(w.wagerRemaining),
+		}
+		return nil
+	})
+	if err != nil {
+		return AdminBalanceResult{}, err
+	}
+	return result, nil
 }
 
 func creditBalanceTx(ctx context.Context, tx pgx.Tx, userID int64, amount decimal.Decimal, txType string, referenceID int64, addWager bool, idempotencyKey string) error {

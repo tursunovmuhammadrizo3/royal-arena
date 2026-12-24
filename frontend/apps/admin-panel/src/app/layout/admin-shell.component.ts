@@ -125,6 +125,19 @@ import { AdminAuthService, formatRoleLabel } from '../core/admin-auth.service';
             </svg>
             <span class="truncate">Foydalanuvchilar</span>
           </a>
+
+          <a
+            routerLink="/bots"
+            routerLinkActive="nav-active"
+            class="nav-link"
+            (click)="mobileMenuOpen.set(false)"
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="7" width="16" height="12" rx="3" />
+              <path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5" />
+            </svg>
+            <span class="truncate">Bot Tizimi</span>
+          </a>
         </nav>
 
         <div class="border-t border-[var(--border-subtle)] p-3 space-y-3">

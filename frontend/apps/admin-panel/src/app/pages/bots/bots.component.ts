@@ -1,0 +1,537 @@
+import { DatePipe } from '@angular/common';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
+import {
+  ApiService,
+  BotConfigPayload,
+  BotStatsResponse,
+  ToastService,
+  TonPipe,
+  UnblockSharkResponse,
+} from '@shared';
+import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../core/format';
+
+@Component({
+  selector: 'app-bots',
+  standalone: true,
+  imports: [DatePipe, FormsModule, TonPipe],
+  template: `
+    <section class="admin-page">
+      <div class="admin-page-head">
+        <div>
+          <h2 class="admin-title">Bot Tizimi</h2>
+          <p class="admin-subtitle">
+            Botlar boshqaruvi, qaytarish zaxirasi, moliyaviy jurnal va anti-shark nazorati
+          </p>
+        </div>
+        <div class="admin-head-actions">
+          <button
+            type="button"
+            [disabled]="loading()"
+            (click)="loadStats()"
+            class="admin-btn admin-btn-secondary"
+          >
+            {{ loading() ? 'Yangilanmoqda...' : 'Yangilash' }}
+          </button>
+          @if (stats(); as data) {
+            <button
+              type="button"
+              [disabled]="toggling()"
+              (click)="toggleBotsEnabled(!data.bots_enabled)"
+              class="admin-btn"
+              [class]="data.bots_enabled ? 'admin-btn-danger' : 'admin-btn-primary'"
+            >
+              {{
+                toggling()
+                  ? 'Saqlanmoqda...'
+                  : data.bots_enabled
+                    ? 'Bot tizimini o‘chirish'
+                    : 'Bot tizimini yoqish'
+              }}
+            </button>
+          }
+        </div>
+      </div>
+
+      @if (error()) {
+        <div class="admin-alert admin-alert-danger" role="alert">
+          <span>{{ error() }}</span>
+        </div>
+      }
+
+      @if (stats(); as data) {
+        <div class="admin-panel flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="pill" [class]="data.bots_enabled ? 'pill-emerald' : 'pill-danger'">
+              {{ data.bots_enabled ? 'Bot tizimi yoqilgan' : 'Bot tizimi o‘chirilgan' }}
+            </span>
+            <span class="pill" [class]="isRecoveryMode(data) ? 'pill-gold' : 'pill-emerald'">
+              Zaxira holati: {{ isRecoveryMode(data) ? 'Qarz qoplanmoqda' : 'Barqaror' }}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)] num">
+            <span>Poker o‘rinlari: <strong class="text-[var(--text-primary)]">{{ formatInteger(data.active_bot_poker_seats) }}</strong></span>
+            <span>1v1 (Odam vs Bot): <strong class="text-[var(--text-primary)]">{{ formatInteger(data.active_bot_vs_human_matches) }}</strong></span>
+            <span>Jonli fon o‘yinlari: <strong class="text-[var(--text-primary)]">{{ formatInteger(data.active_ambient_matches) }}</strong></span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          <article class="admin-panel p-5">
+            <p class="text-xs font-medium text-[var(--text-secondary)]">Qulflangan sof foyda (TON)</p>
+            <p class="mt-3 text-2xl font-bold tracking-tight text-[var(--accent-emerald)] num leading-none">
+              {{ data.locked_house_profit | ton:'grouped' }}
+              <span class="ml-1 text-xs font-semibold text-[var(--text-muted)]">TON</span>
+            </p>
+            <p class="mt-2 text-xs text-[var(--text-muted)]">Platformaga ajratilgan sof foyda</p>
+          </article>
+
+          <article class="admin-panel p-5">
+            <p class="text-xs font-medium text-[var(--text-secondary)]">Qaytarish zaxirasi (TON)</p>
+            <p class="mt-3 text-2xl font-bold tracking-tight text-[#60A5FA] num leading-none">
+              {{ data.available_giveback_pool | ton:'grouped' }}
+              <span class="ml-1 text-xs font-semibold text-[var(--text-muted)]">TON</span>
+            </p>
+            <p class="mt-2 text-xs text-[var(--text-muted)] num">
+              Bron qilingan: {{ data.reserved_giveback_pool | ton:'grouped' }} TON
+            </p>
+          </article>
+
+          <article class="admin-panel p-5">
+            <p class="text-xs font-medium text-[var(--text-secondary)]">Qoplash qarzi (TON)</p>
+            <p
+              class="mt-3 text-2xl font-bold tracking-tight num leading-none"
+              [class]="isRecoveryMode(data) ? 'text-[var(--accent-danger)]' : 'text-[var(--text-primary)]'"
+            >
+              {{ data.recovery_debt | ton:'grouped' }}
+              <span class="ml-1 text-xs font-semibold text-[var(--text-muted)]">TON</span>
+            </p>
+            <p class="mt-2 text-xs text-[var(--text-muted)]">
+              {{ isRecoveryMode(data) ? 'Qaytarish vaqtincha bloklangan' : 'Qarz mavjud emas' }}
+            </p>
+          </article>
+
+          <article class="admin-panel p-5">
+            <p class="text-xs font-medium text-[var(--text-secondary)]">Onlayn botlar</p>
+            <p class="mt-3 text-2xl font-bold tracking-tight text-[var(--text-primary)] num leading-none">
+              {{ formatInteger(data.currently_online_bots) }}
+              <span class="text-sm font-semibold text-[var(--text-muted)]">/ {{ formatInteger(data.total_bots) }}</span>
+            </p>
+            <p class="mt-2 text-xs text-[var(--text-muted)]">Faol o‘yin va poker stollarida</p>
+          </article>
+
+          <article class="admin-panel p-5">
+            <p class="text-xs font-medium text-[var(--text-secondary)]">Jami yutuq / qaytarish (TON)</p>
+            <div class="mt-3 space-y-1 num">
+              <p class="text-lg font-bold text-[var(--accent-emerald)] leading-none">
+                +{{ data.total_bot_wins | ton:'grouped' }}
+              </p>
+              <p class="text-sm font-semibold text-[var(--accent-gold)] leading-none">
+                -{{ data.total_bot_losses | ton:'grouped' }}
+              </p>
+            </div>
+            <p class="mt-2 text-xs text-[var(--text-muted)]">Ulush: {{ data.giveback_share_pct }}%</p>
+          </article>
+        </div>
+
+        <form (ngSubmit)="saveConfig()" class="admin-panel p-5 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-semibold text-[var(--text-primary)]">Jonli sozlamalar</h3>
+              <p class="text-xs text-[var(--text-muted)]">O‘zgarishlar serverni qayta ishga tushirmasdan darhol kuchga kiradi</p>
+            </div>
+            <button
+              type="submit"
+              [disabled]="savingConfig()"
+              class="admin-btn admin-btn-primary"
+            >
+              {{ savingConfig() ? 'Saqlanmoqda...' : 'Sozlamalarni saqlash' }}
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label class="admin-label" for="cfgGivebackPct">Qaytarish ulushi % (50–95)</label>
+              <input
+                id="cfgGivebackPct"
+                name="cfgGivebackPct"
+                type="number"
+                step="0.5"
+                min="50"
+                max="95"
+                required
+                [(ngModel)]="form.bots_giveback_share_pct"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgMaxSinglePct">Bitta o‘yinchiga max ulush % (5–50)</label>
+              <input
+                id="cfgMaxSinglePct"
+                name="cfgMaxSinglePct"
+                type="number"
+                step="0.5"
+                min="5"
+                max="50"
+                required
+                [(ngModel)]="form.bots_max_single_giveback_share_pct"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgMaxGiveback24h">24s ichida max giveback soni</label>
+              <input
+                id="cfgMaxGiveback24h"
+                name="cfgMaxGiveback24h"
+                type="number"
+                step="1"
+                min="0"
+                max="100"
+                required
+                [(ngModel)]="form.bots_max_giveback_per_user_24h"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgBootstrapStake">Start stavka limiti (TON)</label>
+              <input
+                id="cfgBootstrapStake"
+                name="cfgBootstrapStake"
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                [(ngModel)]="form.bots_bootstrap_max_stake"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgMax1v1Stake">Maks 1v1 stavka (TON)</label>
+              <input
+                id="cfgMax1v1Stake"
+                name="cfgMax1v1Stake"
+                type="number"
+                step="0.1"
+                min="0"
+                required
+                [(ngModel)]="form.bots_max_1v1_stake"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgMaxPokerBB">Maks Poker BB (TON)</label>
+              <input
+                id="cfgMaxPokerBB"
+                name="cfgMaxPokerBB"
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                [(ngModel)]="form.bots_max_poker_bb"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgTargetOnline">Onlayn botlar (maqsad)</label>
+              <input
+                id="cfgTargetOnline"
+                name="cfgTargetOnline"
+                type="number"
+                step="1"
+                min="0"
+                max="100"
+                required
+                [(ngModel)]="form.bots_target_online"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgAmbientMatches">Jonli fon o‘yinlari</label>
+              <input
+                id="cfgAmbientMatches"
+                name="cfgAmbientMatches"
+                type="number"
+                step="1"
+                min="0"
+                max="50"
+                required
+                [(ngModel)]="form.bots_ambient_live_matches"
+                class="admin-input w-full num"
+              />
+            </div>
+          </div>
+        </form>
+
+        <div class="admin-panel overflow-hidden">
+          <div class="border-b border-[var(--border-subtle)] px-5 py-4">
+            <h3 class="text-base font-semibold text-[var(--text-primary)]">Botlardan ajratilgan o‘yinchilar (Anti-Shark)</h3>
+            <p class="text-xs text-[var(--text-muted)]">Apex botlarga qarshi ketma-ket g‘alaba qozongan yoki shubhali faollik ko‘rsatgan hisoblar</p>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>O‘yinchi</th>
+                  <th>O‘yinlar / G‘alabalar</th>
+                  <th>Ketma-ket Apex g‘alaba</th>
+                  <th>Sof natija (TON)</th>
+                  <th>Blok tugash vaqti</th>
+                  <th class="is-right">Amal</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of data.shark_blocked_users; track item.user_id) {
+                  <tr>
+                    <td>
+                      <p class="font-semibold text-[var(--text-primary)]">{{ item.username }}</p>
+                      <p class="admin-mono text-[11px] text-[var(--text-muted)]">#{{ item.user_id }}</p>
+                    </td>
+                    <td class="num text-[var(--text-secondary)]">
+                      {{ item.matches_vs_bots }} / {{ item.wins_vs_bots }}
+                    </td>
+                    <td class="num font-semibold text-[var(--accent-gold)]">
+                      {{ item.consecutive_wins_vs_apex }}
+                    </td>
+                    <td class="num font-semibold text-[var(--accent-emerald)]">
+                      {{ item.net_profit_vs_bots | ton:'grouped' }}
+                    </td>
+                    <td class="num text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                      {{ item.shark_blocked_until | date: 'dd.MM.yyyy HH:mm' }}
+                    </td>
+                    <td class="is-right">
+                      <button
+                        type="button"
+                        [disabled]="unblockingId() === item.user_id"
+                        (click)="unblockShark(item.user_id)"
+                        class="admin-btn admin-btn-success-soft admin-btn-sm"
+                      >
+                        {{ unblockingId() === item.user_id ? 'Bajarilmoqda...' : 'Ruxsat berish' }}
+                      </button>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" class="admin-empty">
+                      Hozirda botlardan ajratilgan o‘yinchilar yo‘q.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="admin-panel overflow-hidden">
+          <div class="border-b border-[var(--border-subtle)] px-5 py-4">
+            <h3 class="text-base font-semibold text-[var(--text-primary)]">So‘nggi Odam vs Bot moliyaviy jurnali</h3>
+            <p class="text-xs text-[var(--text-muted)]">Oxirgi 50 ta hisob-kitob operatsiyasi</p>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>Sana</th>
+                  <th>O‘yin</th>
+                  <th>O‘yinchi</th>
+                  <th>Bot</th>
+                  <th>Stavka</th>
+                  <th>To‘lov</th>
+                  <th>Qulflangan foyda</th>
+                  <th>Zaxira +/-</th>
+                  <th>Rejim</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of data.recent_ledger; track row.id) {
+                  <tr>
+                    <td class="num text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                      {{ row.created_at | date: 'dd.MM HH:mm' }}
+                    </td>
+                    <td>
+                      <span class="pill pill-ton uppercase">{{ row.game_code }}</span>
+                    </td>
+                    <td>
+                      <span class="font-medium text-[var(--text-primary)]">{{ row.human_username }}</span>
+                      <span class="ml-1 admin-mono text-[11px] text-[var(--text-muted)]">#{{ row.human_user_id }}</span>
+                    </td>
+                    <td class="text-[var(--text-secondary)]">{{ row.bot_username }}</td>
+                    <td class="num whitespace-nowrap">{{ row.human_bet | ton:'grouped' }}</td>
+                    <td class="num whitespace-nowrap">{{ row.human_payout | ton:'grouped' }}</td>
+                    <td class="num whitespace-nowrap text-[var(--accent-emerald)]">
+                      {{ row.locked_profit_delta | ton:'grouped' }}
+                    </td>
+                    <td
+                      class="num whitespace-nowrap font-medium"
+                      [class]="isNegative(row.giveback_pool_delta) ? 'text-[var(--accent-danger)]' : 'text-[#60A5FA]'"
+                    >
+                      {{ row.giveback_pool_delta | ton:'grouped' }}
+                    </td>
+                    <td>
+                      <span class="pill" [class]="modePillClass(row.skill_mode_used)">
+                        {{ modeLabel(row.skill_mode_used) }}
+                      </span>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="9" class="admin-empty">
+                      Hozircha moliyaviy jurnal yozuvlari mavjud emas.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+    </section>
+  `,
+})
+export class BotsComponent implements OnInit {
+  private readonly api = inject(ApiService);
+  private readonly toast = inject(ToastService);
+
+  readonly stats = signal<BotStatsResponse | null>(null);
+  readonly loading = signal<boolean>(false);
+  readonly toggling = signal<boolean>(false);
+  readonly savingConfig = signal<boolean>(false);
+  readonly unblockingId = signal<number | null>(null);
+  readonly error = signal<string>('');
+
+  form: BotConfigPayload = {
+    bots_enabled: true,
+    bots_target_online: 18,
+    bots_giveback_share_pct: '80.00',
+    bots_max_single_giveback_share_pct: '25.00',
+    bots_max_giveback_per_user_24h: 2,
+    bots_bootstrap_max_stake: '0.25',
+    bots_max_1v1_stake: '5.00',
+    bots_max_poker_bb: '0.20',
+    bots_ambient_live_matches: 3,
+  };
+
+  ngOnInit(): void {
+    void this.loadStats();
+  }
+
+  formatInteger(value: number): string {
+    return formatInteger(value);
+  }
+
+  isRecoveryMode(data: BotStatsResponse): boolean {
+    return isGreaterThanZero(data.recovery_debt);
+  }
+
+  isNegative(value: string): boolean {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed < 0;
+  }
+
+  modeLabel(mode: string): string {
+    switch (mode) {
+      case 'apex':
+        return 'Apex';
+      case 'strong':
+        return 'Kuchli';
+      case 'giveback':
+        return 'Qaytarish';
+      default:
+        return mode;
+    }
+  }
+
+  modePillClass(mode: string): string {
+    switch (mode) {
+      case 'apex':
+        return 'pill-danger';
+      case 'giveback':
+        return 'pill-emerald';
+      default:
+        return 'pill-muted';
+    }
+  }
+
+  async loadStats(): Promise<void> {
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const res = await firstValueFrom(this.api.get<BotStatsResponse>('/api/admin/bots/stats'));
+      this.stats.set(res);
+      if (res.config) {
+        this.form = { ...res.config };
+      }
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, 'Bot tizimi ma’lumotlarini yuklab bo‘lmadi.'));
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async toggleBotsEnabled(enabled: boolean): Promise<void> {
+    this.toggling.set(true);
+    this.error.set('');
+    try {
+      await firstValueFrom(
+        this.api.patch<BotConfigPayload>('/api/admin/bots/config', {
+          bots_enabled: enabled,
+        }),
+      );
+      this.toast.success(enabled ? 'Bot tizimi yoqildi.' : 'Bot tizimi o‘chirildi.');
+      await this.loadStats();
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, 'Bot holatini o‘zgartirib bo‘lmadi.'));
+    } finally {
+      this.toggling.set(false);
+    }
+  }
+
+  async saveConfig(): Promise<void> {
+    this.savingConfig.set(true);
+    this.error.set('');
+    try {
+      const updated = await firstValueFrom(
+        this.api.patch<BotConfigPayload>('/api/admin/bots/config', {
+          bots_target_online: Number(this.form.bots_target_online),
+          bots_giveback_share_pct: String(this.form.bots_giveback_share_pct),
+          bots_max_single_giveback_share_pct: String(this.form.bots_max_single_giveback_share_pct),
+          bots_max_giveback_per_user_24h: Number(this.form.bots_max_giveback_per_user_24h),
+          bots_bootstrap_max_stake: String(this.form.bots_bootstrap_max_stake),
+          bots_max_1v1_stake: String(this.form.bots_max_1v1_stake),
+          bots_max_poker_bb: String(this.form.bots_max_poker_bb),
+          bots_ambient_live_matches: Number(this.form.bots_ambient_live_matches),
+        }),
+      );
+      this.form = { ...updated };
+      this.toast.success('Bot sozlamalari saqlandi va jonli qo‘llanildi.');
+      await this.loadStats();
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, 'Sozlamalarni saqlab bo‘lmadi.'));
+    } finally {
+      this.savingConfig.set(false);
+    }
+  }
+
+  async unblockShark(userId: number): Promise<void> {
+    this.unblockingId.set(userId);
+    this.error.set('');
+    try {
+      await firstValueFrom(
+        this.api.post<UnblockSharkResponse>(`/api/admin/bots/unblock-shark/${userId}`, {}),
+      );
+      this.toast.success(`O‘yinchi #${userId} uchun botlarga ruxsat berildi.`);
+      await this.loadStats();
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, 'Ruxsat berishda xatolik yuz berdi.'));
+    } finally {
+      this.unblockingId.set(null);
+    }
+  }
+}
