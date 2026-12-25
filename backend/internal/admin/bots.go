@@ -80,6 +80,11 @@ type BotStatsResponse struct {
 	ReservedGivebackPool    string             `json:"reserved_giveback_pool"`
 	RecoveryDebt            string             `json:"recovery_debt"`
 	GivebackSharePct        string             `json:"giveback_share_pct"`
+	SchedulerAlive          bool               `json:"scheduler_alive"`
+	LastSchedulerTickAt     *time.Time         `json:"last_scheduler_tick_at,omitempty"`
+	LastBotMoveAt           *time.Time         `json:"last_bot_move_at,omitempty"`
+	MovesLast5m             int                `json:"moves_last_5m"`
+	WatchdogRecoveriesToday int                `json:"watchdog_recoveries_today"`
 	Config                  BotConfigPayload   `json:"config"`
 	RecentLedger            []BotLedgerRow     `json:"recent_ledger"`
 	SharkBlockedUsers       []SharkBlockedUser `json:"shark_blocked_users"`
@@ -202,7 +207,23 @@ func (s *Service) GetBotStats(ctx context.Context) (BotStatsResponse, error) {
 		SharkBlockedUsers:     make([]SharkBlockedUser, 0),
 	}
 	if s == nil || s.pool == nil {
+		if s != nil && s.botRuntime != nil {
+			h := s.botRuntime.HealthSnapshot()
+			out.SchedulerAlive = h.SchedulerAlive
+			out.LastSchedulerTickAt = h.LastSchedulerTickAt
+			out.LastBotMoveAt = h.LastBotMoveAt
+			out.MovesLast5m = h.MovesLast5m
+			out.WatchdogRecoveriesToday = h.WatchdogRecoveriesToday
+		}
 		return out, nil
+	}
+	if s.botRuntime != nil {
+		h := s.botRuntime.HealthSnapshot()
+		out.SchedulerAlive = h.SchedulerAlive
+		out.LastSchedulerTickAt = h.LastSchedulerTickAt
+		out.LastBotMoveAt = h.LastBotMoveAt
+		out.MovesLast5m = h.MovesLast5m
+		out.WatchdogRecoveriesToday = h.WatchdogRecoveriesToday
 	}
 
 	cfg, err := s.loadBotConfig(ctx)
@@ -628,4 +649,16 @@ func (s *Service) SyncBots(ctx context.Context) (BotSyncResponse, error) {
 		return BotSyncResponse{}, fmt.Errorf("sync bots: %w", err)
 	}
 	return BotSyncResponse{Synced: count}, nil
+}
+
+func (s *Service) RecoverBots(ctx context.Context) (BotRecoveryResult, error) {
+	if s == nil || s.botRuntime == nil {
+		return BotRecoveryResult{}, nil
+	}
+	res, err := s.botRuntime.RecoverNow(ctx)
+	if err != nil {
+		s.logger.Error("recover_bots_failed", "error", err)
+		return res, fmt.Errorf("recover bots: %w", err)
+	}
+	return res, nil
 }

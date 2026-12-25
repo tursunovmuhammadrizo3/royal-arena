@@ -90,6 +90,42 @@ type Manager struct {
 	onHousePokerTurn         OnPokerTurn
 	onHousePokerHandFinished OnPokerHandFinished
 	houseHandSettler         HouseHandSettler
+	onLobbyChanged           func(gameCode string, reason string)
+}
+
+type SeatSnapshot struct {
+	SeatIndex    int
+	Occupied     bool
+	UserID       int64
+	Username     string
+	IsBot        bool
+	LockedBuyIn  decimal.Decimal
+	Stack        decimal.Decimal
+	InHand       bool
+	IsSittingOut bool
+	PendingStand bool
+}
+
+type TableSnapshot struct {
+	TableID        int64
+	Name           string
+	MaxSeats       int
+	BigBlind       decimal.Decimal
+	MinBuyIn       decimal.Decimal
+	MaxBuyIn       decimal.Decimal
+	IsActive       bool
+	HandActive     bool
+	Settling       bool
+	Street         string
+	ActionSeat     int
+	CurrentTurn    int64
+	LastActivityAt time.Time
+	IdleSince      time.Time
+	EligibleCount  int
+	OccupiedCount  int
+	HumanCount     int
+	BotCount       int
+	Seats          []SeatSnapshot
 }
 
 func NewManager(pool *pgxpool.Pool, walletService *wallet.Service, cfg ManagerConfig, logger *slog.Logger) *Manager {
@@ -145,6 +181,322 @@ func (m *Manager) SetHouseHandSettler(cb HouseHandSettler) {
 	m.mu.Lock()
 	m.houseHandSettler = cb
 	m.mu.Unlock()
+}
+
+func (m *Manager) SetOnLobbyChanged(cb func(gameCode string, reason string)) {
+	m.mu.Lock()
+	m.onLobbyChanged = cb
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyLobbyChanged(reason string) {
+	m.mu.RLock()
+	cb := m.onLobbyChanged
+	m.mu.RUnlock()
+	if cb != nil {
+		cb("poker", reason)
+	}
+}
+
+func (m *Manager) SnapshotTables() []TableSnapshot {
+	m.mu.RLock()
+	list := make([]*table, 0, len(m.tables))
+	for _, t := range m.tables {
+		list = append(list, t)
+	}
+	m.mu.RUnlock()
+
+	out := make([]TableSnapshot, 0, len(list))
+	for _, t := range list {
+		t.mu.Lock()
+		seats := make([]SeatSnapshot, len(t.seats))
+		occupied := 0
+		humans := 0
+		bots := 0
+		eligible := 0
+		for i, s := range t.seats {
+			if s == nil {
+				seats[i] = SeatSnapshot{SeatIndex: i}
+				continue
+			}
+			occupied++
+			if s.isBot {
+				bots++
+			} else {
+				humans++
+			}
+			if !s.isSittingOut && !s.pendingStand && s.stack.GreaterThan(decimal.Zero) {
+				eligible++
+			}
+			seats[i] = SeatSnapshot{
+				SeatIndex:    i,
+				Occupied:     true,
+				UserID:       s.userID,
+				Username:     s.username,
+				IsBot:        s.isBot,
+				LockedBuyIn:  s.lockedBuyIn,
+				Stack:        s.stack,
+				InHand:       s.inHand,
+				IsSittingOut: s.isSittingOut,
+				PendingStand: s.pendingStand,
+			}
+		}
+		currentTurn := int64(0)
+		if t.handActive && t.actionSeat >= 0 && t.seats[t.actionSeat] != nil {
+			currentTurn = t.seats[t.actionSeat].userID
+		}
+		out = append(out, TableSnapshot{
+			TableID:        t.cfg.ID,
+			Name:           t.cfg.Name,
+			MaxSeats:       t.cfg.MaxSeats,
+			BigBlind:       t.cfg.BigBlind,
+			MinBuyIn:       t.cfg.MinBuyIn,
+			MaxBuyIn:       t.cfg.MaxBuyIn,
+			IsActive:       t.cfg.IsActive,
+			HandActive:     t.handActive,
+			Settling:       t.settling,
+			Street:         t.street,
+			ActionSeat:     t.actionSeat,
+			CurrentTurn:    currentTurn,
+			LastActivityAt: t.lastActivityAt,
+			IdleSince:      t.idleSince,
+			EligibleCount:  eligible,
+			OccupiedCount:  occupied,
+			HumanCount:     humans,
+			BotCount:       bots,
+			Seats:          seats,
+		})
+		t.mu.Unlock()
+	}
+	return out
+}
+
+func (m *Manager) TopUpHouseBot(ctx context.Context, tableID int64, botUserID int64, targetStack decimal.Decimal) error {
+	t := m.getTable(tableID)
+	if t == nil {
+		return ErrTableNotFound
+	}
+	if !isValidPositiveMoney(targetStack) {
+		return ErrInvalidRebuy
+	}
+
+	t.mu.Lock()
+	seat := t.seatByUserIDLocked(botUserID)
+	if seat == nil {
+		t.mu.Unlock()
+		return ErrNotSeated
+	}
+	if !seat.isBot || !seat.lockedBuyIn.IsZero() {
+		t.mu.Unlock()
+		return ErrForbidden
+	}
+	desired := targetStack
+	if desired.LessThan(t.cfg.MinBuyIn) {
+		desired = t.cfg.MinBuyIn
+	}
+	if desired.GreaterThan(t.cfg.MaxBuyIn) {
+		desired = t.cfg.MaxBuyIn
+	}
+	curTotal := seat.stack.Add(seat.pendingRebuy)
+	needAdd := desired.Sub(curTotal)
+	inHandNow := t.handActive && seat.inHand
+	newDBStack := desired
+	if !needAdd.GreaterThan(decimal.Zero) {
+		newDBStack = curTotal
+		needAdd = decimal.Zero
+	}
+	t.mu.Unlock()
+
+	if m.pool != nil && needAdd.GreaterThan(decimal.Zero) {
+		if _, err := m.pool.Exec(ctx, `
+			UPDATE poker_table_seats
+			SET stack = $1, is_sitting_out = FALSE
+			WHERE table_id = $2 AND user_id = $3 AND locked_buy_in = 0
+		`, formatMoney(newDBStack), tableID, botUserID); err != nil {
+			return fmt.Errorf("top up house bot seat: %w", err)
+		}
+	} else if m.pool != nil {
+		if _, err := m.pool.Exec(ctx, `
+			UPDATE poker_table_seats
+			SET is_sitting_out = FALSE
+			WHERE table_id = $1 AND user_id = $2 AND locked_buy_in = 0
+		`, tableID, botUserID); err != nil {
+			return fmt.Errorf("clear house bot sit_out: %w", err)
+		}
+	}
+
+	t.mu.Lock()
+	seat = t.seatByUserIDLocked(botUserID)
+	if seat == nil || !seat.isBot || !seat.lockedBuyIn.IsZero() {
+		t.mu.Unlock()
+		return ErrNotSeated
+	}
+	seat.isSittingOut = false
+	seat.consecutiveTimeouts = 0
+	if needAdd.GreaterThan(decimal.Zero) {
+		if inHandNow && t.handActive && seat.inHand {
+			seat.pendingRebuy = seat.pendingRebuy.Add(needAdd)
+		} else {
+			seat.stack = seat.stack.Add(needAdd)
+		}
+	}
+	var out actionOutcome
+	if !t.handActive && !t.settling && len(t.eligibleSeatsLocked()) >= 2 {
+		m.scheduleNextHandLocked(t)
+	}
+	out.changed = true
+	recipients, views := m.snapshotViewsLocked(t)
+	t.mu.Unlock()
+
+	m.handleOutcome(t, out, recipients, views, TableView{})
+	return nil
+}
+
+func (m *Manager) ForceAdvanceOrDeal(tableID int64, now time.Time) (bool, error) {
+	t := m.getTable(tableID)
+	if t == nil {
+		return false, ErrTableNotFound
+	}
+
+	t.mu.Lock()
+	if t.closed || !t.cfg.IsActive {
+		t.mu.Unlock()
+		return false, nil
+	}
+
+	var out actionOutcome
+	acted := false
+	if t.handActive && t.actionSeat >= 0 {
+		seat := t.seats[t.actionSeat]
+		if seat != nil && seat.isBot && seat.inHand && !seat.folded && !seat.allIn {
+			if seat.streetBet.Equal(t.currentBet) {
+				seat.acted = true
+				seat.canReRaise = false
+				seat.lastAction = actionCheck
+				seat.lastActionAmount = decimal.Zero
+			} else {
+				seat.folded = true
+				seat.acted = true
+				seat.canReRaise = false
+				seat.lastAction = actionFold
+				seat.lastActionAmount = decimal.Zero
+			}
+			seat.consecutiveTimeouts++
+			t.lastActivityAt = now.UTC()
+			out = t.progressAfterActionLocked(seat.index, now)
+			if out.resetTurnTimer {
+				m.scheduleTurnTimerLocked(t, out.turnDuration, out.nextTurnUserID)
+			}
+			acted = true
+		}
+	} else {
+		if t.settling {
+			t.settling = false
+			t.idleSince = now.UTC()
+			acted = true
+		}
+		if len(t.eligibleSeatsLocked()) >= 2 {
+			var err error
+			out, err = t.startHandLocked(now)
+			if err != nil {
+				t.mu.Unlock()
+				return false, err
+			}
+			if out.resetTurnTimer {
+				m.scheduleTurnTimerLocked(t, out.turnDuration, out.nextTurnUserID)
+			}
+			acted = true
+		}
+	}
+
+	if !acted {
+		t.mu.Unlock()
+		return false, nil
+	}
+	recipients, views := m.snapshotViewsLocked(t)
+	var turnView TableView
+	if out.nextTurnUserID > 0 {
+		turnView = t.stateForPlayerLocked(out.nextTurnUserID)
+	}
+	t.mu.Unlock()
+
+	m.handleOutcome(t, out, recipients, views, turnView)
+	return true, nil
+}
+
+func (m *Manager) ReattachOrCleanBotSeats(ctx context.Context) int {
+	snapshots := m.SnapshotTables()
+	recovered := 0
+	now := time.Now().UTC()
+
+	for _, snap := range snapshots {
+		if !snap.IsActive {
+			continue
+		}
+		tableTouched := false
+		minStack := snap.BigBlind.Mul(decimal.NewFromInt(30))
+		targetStack := snap.MinBuyIn.Add(snap.MaxBuyIn).Div(decimal.NewFromInt(2)).Round(moneyScale)
+		if targetStack.LessThan(snap.MinBuyIn) {
+			targetStack = snap.MinBuyIn
+		}
+		if targetStack.GreaterThan(snap.MaxBuyIn) {
+			targetStack = snap.MaxBuyIn
+		}
+
+		for _, seat := range snap.Seats {
+			if !seat.Occupied || !seat.IsBot {
+				continue
+			}
+			if seat.IsSittingOut || seat.Stack.LessThan(minStack) {
+				if seat.LockedBuyIn.IsZero() {
+					if err := m.TopUpHouseBot(ctx, snap.TableID, seat.UserID, targetStack); err == nil {
+						tableTouched = true
+					}
+				} else if !seat.InHand {
+					if _, err := m.Stand(ctx, snap.TableID, seat.UserID); err == nil {
+						tableTouched = true
+					}
+				}
+			}
+		}
+
+		t := m.getTable(snap.TableID)
+		if t == nil {
+			continue
+		}
+		t.mu.Lock()
+		var notifyUserID int64
+		var notifyView TableView
+		if t.handActive && t.actionSeat >= 0 && t.seats[t.actionSeat] != nil && t.seats[t.actionSeat].isBot {
+			seat := t.seats[t.actionSeat]
+			notifyUserID = seat.userID
+			notifyView = t.stateForPlayerLocked(seat.userID)
+			t.lastActivityAt = now
+			tableTouched = true
+		} else if !t.handActive {
+			if t.settling {
+				t.settling = false
+				t.idleSince = now
+				tableTouched = true
+			}
+			if len(t.eligibleSeatsLocked()) >= 2 {
+				m.scheduleNextHandLocked(t)
+				tableTouched = true
+			}
+		}
+		t.mu.Unlock()
+
+		if notifyUserID > 0 {
+			m.notifyPokerTurn(snap.TableID, notifyUserID, notifyView)
+		}
+		if tableTouched {
+			recovered++
+		}
+	}
+	if recovered > 0 {
+		m.notifyLobbyChanged("poker_recovered")
+	}
+	return recovered
 }
 
 func (m *Manager) Start(ctx context.Context) error {
@@ -559,6 +911,10 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 	if !isBot {
 		storedIP = normIP
 	}
+	memLockedBuyIn := buyIn
+	if houseVirtual {
+		memLockedBuyIn = decimal.Zero
+	}
 
 	t.seats[seatIndex] = &seatState{
 		index:             seatIndex,
@@ -567,7 +923,7 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 		displayName:       displayName,
 		isBot:             isBot,
 		clientIP:          storedIP,
-		lockedBuyIn:       buyIn,
+		lockedBuyIn:       memLockedBuyIn,
 		stack:             buyIn,
 		autoTopUp:         autoTopUp,
 		timeBankRemaining: time.Duration(timeBankSec) * time.Second,
@@ -595,6 +951,7 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 	t.mu.Unlock()
 
 	m.handleOutcome(t, out, recipients, views, turnView)
+	m.notifyLobbyChanged("poker_sit")
 	return heroView, nil
 }
 
@@ -664,6 +1021,7 @@ func (m *Manager) Stand(ctx context.Context, tableID int64, userID int64) (Stand
 	t.mu.Unlock()
 
 	m.broadcastViews(tableID, recipients, views)
+	m.notifyLobbyChanged("poker_stand")
 	return StandResult{
 		TableID:   tableID,
 		Status:    standStatusStood,
@@ -741,6 +1099,7 @@ func (m *Manager) Rebuy(ctx context.Context, tableID int64, userID int64, amount
 	t.mu.Unlock()
 
 	m.handleOutcome(t, out, recipients, views, turnView)
+	m.notifyLobbyChanged("poker_rebuy")
 	return heroView, nil
 }
 
@@ -786,6 +1145,19 @@ func (m *Manager) handleOutcome(t *table, out actionOutcome, recipients []int64,
 func (m *Manager) processCompletedHand(t *table, ch *completedHand) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+
+	defer func() {
+		if r := recover(); r != nil {
+			m.logger.Error("poker_process_completed_hand_panic", "table_id", ch.tableID, "panic", fmt.Sprint(r))
+			t.mu.Lock()
+			t.settling = false
+			t.idleSince = time.Now().UTC()
+			if !t.closed && t.cfg.IsActive && len(t.eligibleSeatsLocked()) >= 2 {
+				m.scheduleNextHandLocked(t)
+			}
+			t.mu.Unlock()
+		}
+	}()
 
 	if m.pool != nil {
 		if err := m.persistCompletedHand(ctx, ch); err != nil {
@@ -874,6 +1246,7 @@ func (m *Manager) processCompletedHand(t *table, ch *completedHand) {
 	}
 	m.broadcastViews(ch.tableID, recipients, views)
 	m.notifyPokerHandFinished(ch.tableID, finishView)
+	m.notifyLobbyChanged("poker_hand_finished")
 }
 
 type standTask struct {
@@ -949,8 +1322,11 @@ func (m *Manager) onNextHandTimer(tableID int64, expectedGen uint64) {
 	}
 	out, err := t.startHandLocked(time.Now())
 	if err != nil {
-		t.mu.Unlock()
 		m.logger.Error("poker_next_hand_failed", "table_id", tableID, "error", err)
+		if !t.closed && t.cfg.IsActive && len(t.eligibleSeatsLocked()) >= 2 {
+			m.scheduleNextHandLocked(t)
+		}
+		t.mu.Unlock()
 		return
 	}
 	if out.resetTurnTimer {

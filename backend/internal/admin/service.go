@@ -124,6 +124,25 @@ type BotSyncer interface {
 	SyncBots(ctx context.Context) (int, error)
 }
 
+type BotHealthSnapshot struct {
+	SchedulerAlive          bool
+	LastSchedulerTickAt     *time.Time
+	LastBotMoveAt           *time.Time
+	MovesLast5m             int
+	WatchdogRecoveriesToday int
+}
+
+type BotRecoveryResult struct {
+	CleanedMatches       int `json:"cleaned_matches"`
+	RecoveredPokerTables int `json:"recovered_poker_tables"`
+	ActiveTablesAfter    int `json:"active_tables_after"`
+}
+
+type BotRuntimeController interface {
+	HealthSnapshot() BotHealthSnapshot
+	RecoverNow(ctx context.Context) (BotRecoveryResult, error)
+}
+
 type Service struct {
 	pool              *pgxpool.Pool
 	walletService     *wallet.Service
@@ -132,6 +151,7 @@ type Service struct {
 	walletTelemetry   WalletTelemetry
 	withdrawalSender  WithdrawalPayoutSender
 	botSyncer         BotSyncer
+	botRuntime        BotRuntimeController
 	appEnv            string
 	logger            *slog.Logger
 }
@@ -318,6 +338,10 @@ func (s *Service) SetWithdrawalSender(sender WithdrawalPayoutSender) {
 
 func (s *Service) SetBotSyncer(syncer BotSyncer) {
 	s.botSyncer = syncer
+}
+
+func (s *Service) SetBotRuntime(runtime BotRuntimeController) {
+	s.botRuntime = runtime
 }
 
 func (s *Service) SetLogger(logger *slog.Logger) {

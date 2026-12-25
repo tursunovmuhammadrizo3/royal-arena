@@ -235,6 +235,11 @@ export interface BotStatsResponse {
   reserved_giveback_pool: string;
   recovery_debt: string;
   giveback_share_pct: string;
+  scheduler_alive: boolean;
+  last_scheduler_tick_at?: string;
+  last_bot_move_at?: string;
+  moves_last_5m: number;
+  watchdog_recoveries_today: number;
   config: BotConfigPayload;
   recent_ledger: BotLedgerRow[];
   shark_blocked_users: SharkBlockedUser[];
@@ -270,4 +275,10 @@ export interface BotListPage {
 
 export interface BotSyncResponse {
   synced: number;
+}
+
+export interface BotRecoverResponse {
+  cleaned_matches: number;
+  recovered_poker_tables: number;
+  active_tables_after: number;
 }

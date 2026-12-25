@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription, firstValueFrom } from 'rxjs';
@@ -21,6 +21,7 @@ import {
   TranslatePipe,
   TranslateService,
   UserAvatarComponent,
+  WsService,
   formatTon,
   isPositiveTon,
   parseNanoTon,
@@ -72,7 +73,24 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
   private readonly toast = inject(ToastService);
   private readonly telegram = inject(TelegramService);
   private readonly i18n = inject(TranslateService);
+  private readonly ws = inject(WsService);
   readonly session = inject(SessionService);
+
+  constructor() {
+    effect(() => {
+      const lobbyEvt = this.ws.lastLobbyUpdated();
+      if (!lobbyEvt) {
+        return;
+      }
+      if (!lobbyEvt.game_code || lobbyEvt.game_code === this.gameCode()) {
+        if (this.activeTab() === 'open') {
+          void this.loadOpenTables(true);
+        } else if (this.activeTab() === 'live') {
+          void this.loadLiveMatches(true);
+        }
+      }
+    });
+  }
 
   private routeSub: Subscription | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;

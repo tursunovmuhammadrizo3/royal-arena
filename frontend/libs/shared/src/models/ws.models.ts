@@ -46,6 +46,12 @@ export interface WsOnlineCountMessage {
   count: number;
 }
 
+export interface WsLobbyUpdatedMessage {
+  type: 'lobby_updated';
+  game_code?: string;
+  reason?: string;
+}
+
 export interface WsErrorMessage {
   type: 'error';
   match_id?: number;
@@ -63,6 +69,7 @@ export type WsServerMessage<T = unknown> =
   | WsPokerStateMessage
   | WsPokerHandFinishedMessage
   | WsOnlineCountMessage
+  | WsLobbyUpdatedMessage
   | WsErrorMessage
   | WsPongMessage;
 

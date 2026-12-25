@@ -174,6 +174,7 @@ func run() error {
 		matchManager.RegisterGame(poker.New)
 		wsHub := ws.NewHub(matchManager, logger)
 		matchManager.SetBroadcaster(wsHub)
+		matchManager.SetOnLobbyChanged(wsHub.BroadcastLobbyUpdated)
 		engine.NewHandler(matchManager, logger).RegisterRoutes(mux, authService.RequirePlayerAuth)
 
 		pokerCtx, cancelPoker := context.WithTimeout(ctx, 15*time.Second)
@@ -182,6 +183,7 @@ func run() error {
 		if pokerErr != nil {
 			return pokerErr
 		}
+		pokerManager.SetOnLobbyChanged(wsHub.BroadcastLobbyUpdated)
 		matchManager.SetPokerLiveProvider(pokerManager)
 
 		ws.NewHandler(wsHub, authService, cfg.CORSAllowedOrigins, logger).RegisterRoutes(mux)
@@ -190,6 +192,7 @@ func run() error {
 		matchManager.SetOnMatchFinished(tournamentService.OnMatchFinished)
 		tournament.NewHandler(tournamentService, logger).RegisterRoutes(mux, authService.RequirePlayerAuth)
 
+		var botScheduler *bots.Scheduler
 		botSeedCtx, cancelBotSeed := context.WithTimeout(ctx, 20*time.Second)
 		botRecords, botSeedErr := bots.NewSeeder(pool, logger).Seed(botSeedCtx)
 		cancelBotSeed()
@@ -197,7 +200,7 @@ func run() error {
 			logger.Error("bots_seed_failed", "error", botSeedErr)
 		} else {
 			botGovernor := bots.NewGovernor(pool)
-			botScheduler := bots.NewScheduler(ctx, pool, botGovernor, matchManager, pokerManager, botRecords, logger)
+			botScheduler = bots.NewScheduler(ctx, pool, botGovernor, matchManager, pokerManager, botRecords, logger)
 			botScheduler.Start()
 			defer botScheduler.Stop()
 		}
@@ -279,6 +282,9 @@ func run() error {
 		adminService.SetWalletTelemetry(tonService)
 		adminService.SetWithdrawalSender(tonService)
 		adminService.SetBotSyncer(&botSeederSyncer{seeder: bots.NewSeeder(pool, logger)})
+		if botScheduler != nil {
+			adminService.SetBotRuntime(&botRuntimeAdapter{scheduler: botScheduler})
+		}
 		adminService.SetLogger(logger)
 		admin.NewHandler(adminService, logger).RegisterRoutes(mux, authService.RequireAdminAuth)
 
@@ -388,4 +394,28 @@ func (b *botSeederSyncer) SyncBots(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return len(records), nil
+}
+
+type botRuntimeAdapter struct {
+	scheduler *bots.Scheduler
+}
+
+func (a *botRuntimeAdapter) HealthSnapshot() admin.BotHealthSnapshot {
+	h := a.scheduler.HealthSnapshot()
+	return admin.BotHealthSnapshot{
+		SchedulerAlive:          h.SchedulerAlive,
+		LastSchedulerTickAt:     h.LastSchedulerTickAt,
+		LastBotMoveAt:           h.LastBotMoveAt,
+		MovesLast5m:             h.MovesLast5m,
+		WatchdogRecoveriesToday: h.WatchdogRecoveriesToday,
+	}
+}
+
+func (a *botRuntimeAdapter) RecoverNow(ctx context.Context) (admin.BotRecoveryResult, error) {
+	res, err := a.scheduler.RecoverOrphanedState(ctx)
+	return admin.BotRecoveryResult{
+		CleanedMatches:       res.CleanedMatches,
+		RecoveredPokerTables: res.RecoveredPokerTables,
+		ActiveTablesAfter:    res.ActiveTablesAfter,
+	}, err
 }

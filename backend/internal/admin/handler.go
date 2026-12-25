@@ -88,6 +88,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, requireAdminAuth func(http.
 	mux.Handle("GET /api/admin/bots/stats", requireAdminAuth(http.HandlerFunc(h.handleGetBotStats)))
 	mux.Handle("GET /api/admin/bots/list", requireAdminAuth(http.HandlerFunc(h.handleListBots)))
 	mux.Handle("POST /api/admin/bots/sync", requireAdminAuth(http.HandlerFunc(h.handleSyncBots)))
+	mux.Handle("POST /api/admin/bots/recover", requireAdminAuth(http.HandlerFunc(h.handleRecoverBots)))
 	mux.Handle("PATCH /api/admin/bots/config", requireAdminAuth(http.HandlerFunc(h.handleUpdateBotConfig)))
 	mux.Handle("POST /api/admin/bots/unblock-shark/{user_id}", requireAdminAuth(http.HandlerFunc(h.handleUnblockShark)))
 }
@@ -419,6 +420,19 @@ func (h *Handler) handleSyncBots(w http.ResponseWriter, r *http.Request) {
 	res, err := h.service.SyncBots(r.Context())
 	if err != nil {
 		h.handleError(w, "admin_sync_bots_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) handleRecoverBots(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil {
+		writeJSON(w, http.StatusOK, BotRecoveryResult{})
+		return
+	}
+	res, err := h.service.RecoverBots(r.Context())
+	if err != nil {
+		h.handleError(w, "admin_recover_bots_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

@@ -2,7 +2,10 @@ package bots
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/notnil/chess"
 
@@ -10,8 +13,9 @@ import (
 )
 
 const (
-	chessMateScore = 100000
-	chessInf       = 1000000
+	chessMateScore        = 100000
+	chessInf              = 1000000
+	defaultAISearchBudget = 1200 * time.Millisecond
 )
 
 var pieceValues = map[chess.PieceType]int{
@@ -94,16 +98,55 @@ type scoredChessMove struct {
 	score int
 }
 
+type searchClock struct {
+	deadline time.Time
+	nodes    int
+	aborted  bool
+}
+
+func newSearchClock(budget time.Duration) *searchClock {
+	if budget <= 0 {
+		budget = defaultAISearchBudget
+	}
+	if budget > 1500*time.Millisecond {
+		budget = 1500 * time.Millisecond
+	}
+	return &searchClock{deadline: time.Now().Add(budget)}
+}
+
+func (c *searchClock) expired() bool {
+	if c.aborted {
+		return true
+	}
+	c.nodes++
+	if c.nodes&63 == 0 && time.Now().After(c.deadline) {
+		c.aborted = true
+		return true
+	}
+	return false
+}
+
 func ChooseChessMove(view gamechess.PlayerView, mode SkillMode) (json.RawMessage, error) {
+	return ChooseChessMoveWithBudget(view, mode, defaultAISearchBudget)
+}
+
+func ChooseChessMoveWithBudget(view gamechess.PlayerView, mode SkillMode, budget time.Duration) (json.RawMessage, error) {
 	fenOpt, err := chess.FEN(view.FEN)
 	if err != nil {
-		return fallbackChessMove(view)
+		return FallbackChessMove(view)
 	}
 	g := chess.NewGame(fenOpt)
 	pos := g.Position()
 	moves := pos.ValidMoves()
 	if len(moves) == 0 {
-		return fallbackChessMove(view)
+		return FallbackChessMove(view)
+	}
+	if len(moves) == 1 {
+		uci := strings.ToLower(chess.UCINotation{}.Encode(pos, moves[0]))
+		if len(view.LegalMoves) > 0 && !slices.Contains(view.LegalMoves, uci) {
+			return FallbackChessMove(view)
+		}
+		return json.Marshal(map[string]string{"uci": uci})
 	}
 
 	depth := 3
@@ -128,16 +171,31 @@ func ChooseChessMove(view gamechess.PlayerView, mode SkillMode) (json.RawMessage
 	}
 
 	ordered := orderChessMoves(pos, moves)
-	scored := make([]scoredChessMove, 0, len(ordered))
+	clock := newSearchClock(budget)
 	maximizing := pos.Turn() == chess.White
+	scored := make([]scoredChessMove, 0, len(ordered))
+	alpha := -chessInf
 
 	for _, mv := range ordered {
+		if clock.expired() {
+			break
+		}
 		nextPos := pos.Update(mv)
-		val := alphaBetaChess(nextPos, depth-1, -chessInf, chessInf, !maximizing, useQuiescence, 1)
+		val := alphaBetaChess(nextPos, depth-1, -chessInf, chessInf, !maximizing, useQuiescence, 1, clock)
+		if clock.aborted {
+			break
+		}
 		if !maximizing {
 			val = -val
 		}
+		if val > alpha {
+			alpha = val
+		}
 		scored = append(scored, scoredChessMove{move: mv, score: val})
+	}
+
+	if len(scored) == 0 {
+		return encodeBestLegalChessMove(pos, ordered, view.LegalMoves)
 	}
 
 	sort.Slice(scored, func(i, j int) bool {
@@ -160,18 +218,49 @@ func ChooseChessMove(view gamechess.PlayerView, mode SkillMode) (json.RawMessage
 		}
 	}
 
-	uci := chess.UCINotation{}.Encode(pos, chosen)
+	uci := strings.ToLower(chess.UCINotation{}.Encode(pos, chosen))
+	if len(view.LegalMoves) > 0 && !slices.Contains(view.LegalMoves, uci) {
+		return FallbackChessMove(view)
+	}
 	return json.Marshal(map[string]string{"uci": uci})
 }
 
-func fallbackChessMove(view gamechess.PlayerView) (json.RawMessage, error) {
-	if len(view.LegalMoves) == 0 {
+func FallbackChessMove(view gamechess.PlayerView) (json.RawMessage, error) {
+	if len(view.LegalMoves) > 0 {
+		return json.Marshal(map[string]string{"uci": view.LegalMoves[0]})
+	}
+	fenOpt, err := chess.FEN(view.FEN)
+	if err != nil {
 		return json.Marshal(map[string]string{})
 	}
-	return json.Marshal(map[string]string{"uci": view.LegalMoves[0]})
+	pos := chess.NewGame(fenOpt).Position()
+	moves := pos.ValidMoves()
+	if len(moves) == 0 {
+		return json.Marshal(map[string]string{})
+	}
+	ordered := orderChessMoves(pos, moves)
+	uci := strings.ToLower(chess.UCINotation{}.Encode(pos, ordered[0]))
+	return json.Marshal(map[string]string{"uci": uci})
 }
 
-func alphaBetaChess(pos *chess.Position, depth int, alpha int, beta int, maximizing bool, useQuiescence bool, ply int) int {
+func encodeBestLegalChessMove(pos *chess.Position, ordered []*chess.Move, legalMoves []string) (json.RawMessage, error) {
+	notation := chess.UCINotation{}
+	for _, mv := range ordered {
+		uci := strings.ToLower(notation.Encode(pos, mv))
+		if len(legalMoves) == 0 || slices.Contains(legalMoves, uci) {
+			return json.Marshal(map[string]string{"uci": uci})
+		}
+	}
+	if len(legalMoves) > 0 {
+		return json.Marshal(map[string]string{"uci": legalMoves[0]})
+	}
+	return json.Marshal(map[string]string{})
+}
+
+func alphaBetaChess(pos *chess.Position, depth int, alpha int, beta int, maximizing bool, useQuiescence bool, ply int, clock *searchClock) int {
+	if clock.expired() {
+		return evaluateChessPosition(pos)
+	}
 	status := pos.Status()
 	if status == chess.Checkmate {
 		if maximizing {
@@ -184,7 +273,7 @@ func alphaBetaChess(pos *chess.Position, depth int, alpha int, beta int, maximiz
 	}
 	if depth <= 0 {
 		if useQuiescence {
-			return quiescenceChess(pos, alpha, beta, maximizing, 2)
+			return quiescenceChess(pos, alpha, beta, maximizing, 2, clock)
 		}
 		return evaluateChessPosition(pos)
 	}
@@ -197,14 +286,14 @@ func alphaBetaChess(pos *chess.Position, depth int, alpha int, beta int, maximiz
 	if maximizing {
 		best := -chessInf
 		for _, mv := range moves {
-			val := alphaBetaChess(pos.Update(mv), depth-1, alpha, beta, false, useQuiescence, ply+1)
+			val := alphaBetaChess(pos.Update(mv), depth-1, alpha, beta, false, useQuiescence, ply+1, clock)
 			if val > best {
 				best = val
 			}
 			if best > alpha {
 				alpha = best
 			}
-			if alpha >= beta {
+			if alpha >= beta || clock.aborted {
 				break
 			}
 		}
@@ -213,23 +302,23 @@ func alphaBetaChess(pos *chess.Position, depth int, alpha int, beta int, maximiz
 
 	best := chessInf
 	for _, mv := range moves {
-		val := alphaBetaChess(pos.Update(mv), depth-1, alpha, beta, true, useQuiescence, ply+1)
+		val := alphaBetaChess(pos.Update(mv), depth-1, alpha, beta, true, useQuiescence, ply+1, clock)
 		if val < best {
 			best = val
 		}
 		if best < beta {
 			beta = best
 		}
-		if alpha >= beta {
+		if alpha >= beta || clock.aborted {
 			break
 		}
 	}
 	return best
 }
 
-func quiescenceChess(pos *chess.Position, alpha int, beta int, maximizing bool, qDepth int) int {
+func quiescenceChess(pos *chess.Position, alpha int, beta int, maximizing bool, qDepth int, clock *searchClock) int {
 	standPat := evaluateChessPosition(pos)
-	if qDepth <= 0 {
+	if qDepth <= 0 || clock.expired() {
 		return standPat
 	}
 
@@ -244,12 +333,15 @@ func quiescenceChess(pos *chess.Position, alpha int, beta int, maximizing bool, 
 			if !mv.HasTag(chess.Capture) && mv.Promo() == chess.NoPieceType {
 				continue
 			}
-			score := quiescenceChess(pos.Update(mv), alpha, beta, false, qDepth-1)
+			score := quiescenceChess(pos.Update(mv), alpha, beta, false, qDepth-1, clock)
 			if score >= beta {
 				return beta
 			}
 			if score > alpha {
 				alpha = score
+			}
+			if clock.aborted {
+				break
 			}
 		}
 		return alpha
@@ -265,12 +357,15 @@ func quiescenceChess(pos *chess.Position, alpha int, beta int, maximizing bool, 
 		if !mv.HasTag(chess.Capture) && mv.Promo() == chess.NoPieceType {
 			continue
 		}
-		score := quiescenceChess(pos.Update(mv), alpha, beta, true, qDepth-1)
+		score := quiescenceChess(pos.Update(mv), alpha, beta, true, qDepth-1, clock)
 		if score <= alpha {
 			return alpha
 		}
 		if score < beta {
 			beta = score
+		}
+		if clock.aborted {
+			break
 		}
 	}
 	return beta

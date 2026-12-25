@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import {
@@ -7,6 +7,7 @@ import {
   BotConfigPayload,
   BotListPage,
   BotListRow,
+  BotRecoverResponse,
   BotStatsResponse,
   BotSyncResponse,
   ToastService,
@@ -60,6 +61,36 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
       @if (error()) {
         <div class="admin-alert admin-alert-danger" role="alert">
           <span>{{ error() }}</span>
+        </div>
+      }
+
+      @if (stats(); as health) {
+        <div class="admin-panel flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <span class="pill" [class]="health.scheduler_alive ? 'pill-emerald' : 'pill-danger'">
+              Scheduler holati: {{ health.scheduler_alive ? 'Ishlayapti' : 'Qotgan' }}
+            </span>
+            <span class="text-[var(--text-secondary)] num">
+              Oxirgi bot yurishi:
+              <strong class="text-[var(--text-primary)]">{{ formatRelativeSeconds(health.last_bot_move_at) }}</strong>
+            </span>
+            <span class="text-[var(--text-secondary)] num">
+              Oxirgi 5 daqiqadagi yurishlar:
+              <strong class="text-[var(--text-primary)]">{{ formatInteger(health.moves_last_5m ?? 0) }}</strong>
+            </span>
+            <span class="text-[var(--text-secondary)] num">
+              Watchdog tiklashlari:
+              <strong class="text-[var(--text-primary)]">{{ formatInteger(health.watchdog_recoveries_today ?? 0) }}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            [disabled]="recovering()"
+            (click)="recoverStuckGames()"
+            class="admin-btn admin-btn-secondary admin-btn-sm"
+          >
+            {{ recovering() ? 'Tozalanmoqda...' : "Qotgan o'yinlarni tozalash" }}
+          </button>
         </div>
       }
 
@@ -529,14 +560,17 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
     </section>
   `,
 })
-export class BotsComponent implements OnInit {
+export class BotsComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
 
+  readonly nowMs = signal<number>(Date.now());
   readonly activeTab = signal<'overview' | 'list'>('overview');
   readonly stats = signal<BotStatsResponse | null>(null);
   readonly loading = signal<boolean>(false);
   readonly toggling = signal<boolean>(false);
+  readonly recovering = signal<boolean>(false);
   readonly savingConfig = signal<boolean>(false);
   readonly unblockingId = signal<number | null>(null);
   readonly botList = signal<BotListRow[]>([]);
@@ -562,6 +596,54 @@ export class BotsComponent implements OnInit {
 
   ngOnInit(): void {
     void this.loadStats();
+    this.tickTimer = setInterval(() => {
+      this.nowMs.set(Date.now());
+    }, 1000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  }
+
+  formatRelativeSeconds(raw?: string): string {
+    if (!raw) {
+      return "Hali yo'q";
+    }
+    const ts = Date.parse(raw);
+    if (!Number.isFinite(ts)) {
+      return "Hali yo'q";
+    }
+    const diffSec = Math.max(0, Math.floor((this.nowMs() - ts) / 1000));
+    if (diffSec < 60) {
+      return `${diffSec} soniya oldin`;
+    }
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) {
+      return `${mins} daqiqa oldin`;
+    }
+    const hours = Math.floor(mins / 60);
+    return `${hours} soat oldin`;
+  }
+
+  async recoverStuckGames(): Promise<void> {
+    this.recovering.set(true);
+    this.error.set('');
+    try {
+      const res = await firstValueFrom(
+        this.api.post<BotRecoverResponse>('/api/admin/bots/recover', {}),
+      );
+      this.toast.success(
+        `Tozalandi: ${this.formatInteger(res.cleaned_matches)} ta o'yin, tiklandi: ${this.formatInteger(res.recovered_poker_tables)} ta poker stoli, faol: ${this.formatInteger(res.active_tables_after)} ta.`,
+      );
+      await this.loadStats();
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, "Qotgan o'yinlarni tozalashda xatolik yuz berdi."));
+    } finally {
+      this.recovering.set(false);
+    }
   }
 
   switchTab(tab: 'overview' | 'list'): void {

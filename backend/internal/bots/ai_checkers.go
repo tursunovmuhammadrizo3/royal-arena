@@ -3,6 +3,7 @@ package bots
 import (
 	"encoding/json"
 	"sort"
+	"time"
 
 	"pvp-platform/backend/internal/games/checkers"
 )
@@ -15,32 +16,51 @@ type checkersMoveScore struct {
 }
 
 func ChooseCheckersMove(view checkers.PlayerView, mode SkillMode) (json.RawMessage, error) {
-	if len(view.LegalMoves) == 0 {
+	return ChooseCheckersMoveWithBudget(view, mode, defaultAISearchBudget)
+}
+
+func ChooseCheckersMoveWithBudget(view checkers.PlayerView, mode SkillMode, budget time.Duration) (json.RawMessage, error) {
+	legal := filterCheckersLegalMoves(view)
+	if len(legal) == 0 {
 		return json.Marshal(map[string]any{})
 	}
-	if len(view.LegalMoves) == 1 {
-		return encodeCheckersMove(view.LegalMoves[0])
+	if len(legal) == 1 {
+		return encodeCheckersMove(legal[0])
 	}
 
 	isWhite := view.YouAre == "white"
 	depth := 4
 	switch mode {
 	case SkillApex:
-		depth = 6
+		depth = 5
 	case SkillStrong:
 		depth = 4
 	case SkillGiveback:
 		depth = 3
 	}
 
-	scored := make([]checkersMoveScore, 0, len(view.LegalMoves))
-	for _, mv := range view.LegalMoves {
+	clock := newSearchClock(budget)
+	scored := make([]checkersMoveScore, 0, len(legal))
+	for _, mv := range legal {
+		if clock.expired() {
+			break
+		}
 		nextBoard, promoted := simulateCheckersMove(view.Board, mv, isWhite)
-		val := alphaBetaCheckers(nextBoard, depth-1, -checkersInf, checkersInf, !isWhite, isWhite)
+		val := alphaBetaCheckers(nextBoard, depth-1, -checkersInf, checkersInf, !isWhite, isWhite, clock)
+		if clock.aborted {
+			break
+		}
 		if promoted {
 			val += 80
 		}
+		if mv.Capture {
+			val += 40
+		}
 		scored = append(scored, checkersMoveScore{move: mv, score: val})
+	}
+
+	if len(scored) == 0 {
+		return FallbackCheckersMove(view)
 	}
 
 	sort.Slice(scored, func(i, j int) bool {
@@ -63,7 +83,55 @@ func ChooseCheckersMove(view checkers.PlayerView, mode SkillMode) (json.RawMessa
 		}
 	}
 
+	if !containsCheckersMove(legal, chosen) {
+		return FallbackCheckersMove(view)
+	}
 	return encodeCheckersMove(chosen)
+}
+
+func FallbackCheckersMove(view checkers.PlayerView) (json.RawMessage, error) {
+	legal := filterCheckersLegalMoves(view)
+	if len(legal) == 0 {
+		return json.Marshal(map[string]any{})
+	}
+	for _, mv := range legal {
+		if mv.Capture {
+			return encodeCheckersMove(mv)
+		}
+	}
+	return encodeCheckersMove(legal[0])
+}
+
+func filterCheckersLegalMoves(view checkers.PlayerView) []checkers.LegalMove {
+	if len(view.LegalMoves) == 0 {
+		return nil
+	}
+	forced := view.MustContinueFrom
+	if forced == nil {
+		forced = view.ForcedPiece
+	}
+	if forced == nil {
+		return view.LegalMoves
+	}
+	filtered := make([]checkers.LegalMove, 0, len(view.LegalMoves))
+	for _, mv := range view.LegalMoves {
+		if mv.From == *forced {
+			filtered = append(filtered, mv)
+		}
+	}
+	if len(filtered) > 0 {
+		return filtered
+	}
+	return view.LegalMoves
+}
+
+func containsCheckersMove(moves []checkers.LegalMove, target checkers.LegalMove) bool {
+	for _, mv := range moves {
+		if mv.From == target.From && mv.To == target.To {
+			return true
+		}
+	}
+	return false
 }
 
 func encodeCheckersMove(mv checkers.LegalMove) (json.RawMessage, error) {
@@ -73,8 +141,8 @@ func encodeCheckersMove(mv checkers.LegalMove) (json.RawMessage, error) {
 	})
 }
 
-func alphaBetaCheckers(board [8][8]int8, depth int, alpha int, beta int, turnWhite bool, heroWhite bool) int {
-	if depth <= 0 {
+func alphaBetaCheckers(board [8][8]int8, depth int, alpha int, beta int, turnWhite bool, heroWhite bool, clock *searchClock) int {
+	if depth <= 0 || clock.expired() {
 		return evaluateCheckersBoard(board, heroWhite)
 	}
 
@@ -91,14 +159,14 @@ func alphaBetaCheckers(board [8][8]int8, depth int, alpha int, beta int, turnWhi
 		best := -checkersInf
 		for _, mv := range moves {
 			next, _ := simulateCheckersMove(board, mv, turnWhite)
-			val := alphaBetaCheckers(next, depth-1, alpha, beta, !turnWhite, heroWhite)
+			val := alphaBetaCheckers(next, depth-1, alpha, beta, !turnWhite, heroWhite, clock)
 			if val > best {
 				best = val
 			}
 			if best > alpha {
 				alpha = best
 			}
-			if alpha >= beta {
+			if alpha >= beta || clock.aborted {
 				break
 			}
 		}
@@ -108,14 +176,14 @@ func alphaBetaCheckers(board [8][8]int8, depth int, alpha int, beta int, turnWhi
 	best := checkersInf
 	for _, mv := range moves {
 		next, _ := simulateCheckersMove(board, mv, turnWhite)
-		val := alphaBetaCheckers(next, depth-1, alpha, beta, !turnWhite, heroWhite)
+		val := alphaBetaCheckers(next, depth-1, alpha, beta, !turnWhite, heroWhite, clock)
 		if val < best {
 			best = val
 		}
 		if best < beta {
 			beta = best
 		}
-		if alpha >= beta {
+		if alpha >= beta || clock.aborted {
 			break
 		}
 	}

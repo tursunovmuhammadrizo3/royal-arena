@@ -18,22 +18,64 @@ type parsedBuraCard struct {
 }
 
 func ChooseBuraMove(view bura.PlayerView, mode SkillMode) (json.RawMessage, error) {
-	if view.CanDeclareBura {
-		return json.Marshal(map[string]any{"action": "declare_bura"})
-	}
-	if view.OwnPoints >= 31 {
-		return json.Marshal(map[string]any{"action": "declare_win"})
+	if view.Phase == "attack" {
+		if view.CanDeclareBura {
+			return json.Marshal(map[string]any{"action": "declare_bura"})
+		}
+		if view.OwnPoints >= 31 {
+			return json.Marshal(map[string]any{"action": "declare_win"})
+		}
 	}
 
 	hand := parseBuraCards(view.Hand, view.TrumpSuit)
 	if len(hand) == 0 {
-		return json.Marshal(map[string]any{})
+		return FallbackBuraMove(view)
 	}
 
 	if view.Phase == "attack" {
 		return chooseBuraAttack(hand, view.TrumpSuit, mode)
 	}
-	return chooseBuraDefend(hand, parseBuraCards(view.AttackCards, view.TrumpSuit), view.TrumpSuit, mode)
+	if view.Phase == "defend" {
+		attack := parseBuraCards(view.AttackCards, view.TrumpSuit)
+		if len(attack) == 0 || len(hand) < len(attack) {
+			return FallbackBuraMove(view)
+		}
+		return chooseBuraDefend(hand, attack, view.TrumpSuit, mode)
+	}
+	return FallbackBuraMove(view)
+}
+
+func FallbackBuraMove(view bura.PlayerView) (json.RawMessage, error) {
+	if view.Phase == "attack" {
+		if view.CanDeclareBura {
+			return json.Marshal(map[string]any{"action": "declare_bura"})
+		}
+		if view.OwnPoints >= 31 {
+			return json.Marshal(map[string]any{"action": "declare_win"})
+		}
+		if len(view.Hand) > 0 {
+			return json.Marshal(map[string]any{
+				"action": "attack",
+				"cards":  []string{view.Hand[0]},
+			})
+		}
+		return json.Marshal(map[string]any{})
+	}
+	if view.Phase == "defend" && len(view.AttackCards) > 0 && len(view.Hand) >= len(view.AttackCards) {
+		hand := parseBuraCards(view.Hand, view.TrumpSuit)
+		sortLowestBuraCards(hand)
+		need := len(view.AttackCards)
+		throw := make([]string, need)
+		for i := 0; i < need; i++ {
+			throw[i] = hand[i].raw
+		}
+		return json.Marshal(map[string]any{
+			"action": "defend",
+			"cards":  throw,
+			"take":   false,
+		})
+	}
+	return json.Marshal(map[string]any{})
 }
 
 func chooseBuraAttack(hand []parsedBuraCard, trumpSuit string, mode SkillMode) (json.RawMessage, error) {
@@ -48,9 +90,10 @@ func chooseBuraAttack(hand []parsedBuraCard, trumpSuit string, mode SkillMode) (
 				sort.Slice(cards, func(i, j int) bool {
 					return cards[i].points > cards[j].points
 				})
-				raws := make([]string, len(cards))
-				for i, c := range cards {
-					raws[i] = c.raw
+				limit := minInt(len(cards), 3)
+				raws := make([]string, limit)
+				for i := 0; i < limit; i++ {
+					raws[i] = cards[i].raw
 				}
 				return json.Marshal(map[string]any{"action": "attack", "cards": raws})
 			}
@@ -115,16 +158,7 @@ func chooseBuraDefend(hand []parsedBuraCard, attack []parsedBuraCard, trumpSuit 
 		}
 	}
 
-	sort.Slice(hand, func(i, j int) bool {
-		if hand[i].isTrump != hand[j].isTrump {
-			return !hand[i].isTrump
-		}
-		if hand[i].points != hand[j].points {
-			return hand[i].points < hand[j].points
-		}
-		return hand[i].strength < hand[j].strength
-	})
-
+	sortLowestBuraCards(hand)
 	throw := make([]string, need)
 	for i := 0; i < need; i++ {
 		throw[i] = hand[i].raw
@@ -136,57 +170,56 @@ func chooseBuraDefend(hand []parsedBuraCard, attack []parsedBuraCard, trumpSuit 
 	})
 }
 
+func sortLowestBuraCards(hand []parsedBuraCard) {
+	sort.Slice(hand, func(i, j int) bool {
+		if hand[i].isTrump != hand[j].isTrump {
+			return !hand[i].isTrump
+		}
+		if hand[i].points != hand[j].points {
+			return hand[i].points < hand[j].points
+		}
+		return hand[i].strength < hand[j].strength
+	})
+}
+
 func findWinningBuraSubset(hand []parsedBuraCard, attack []parsedBuraCard, trumpSuit string) []parsedBuraCard {
 	n := len(hand)
 	need := len(attack)
-	if need == 1 {
-		var best []parsedBuraCard
-		bestCost := 9999
-		for _, c := range hand {
-			if buraCardBeats(c, attack[0], trumpSuit) {
-				cost := c.points + c.strength
-				if c.isTrump {
-					cost += 100
-				}
-				if cost < bestCost {
-					bestCost = cost
-					best = []parsedBuraCard{c}
-				}
-			}
-		}
-		return best
+	if need == 0 || n < need {
+		return nil
 	}
-
-	sortedAttack := append([]parsedBuraCard(nil), attack...)
-	sort.Slice(sortedAttack, func(i, j int) bool {
-		return sortedAttack[i].strength > sortedAttack[j].strength
-	})
 
 	used := make([]bool, n)
-	chosen := make([]parsedBuraCard, 0, need)
-	for _, atk := range sortedAttack {
-		bestIdx := -1
-		bestCost := 9999
+	current := make([]parsedBuraCard, need)
+	var best []parsedBuraCard
+	bestCost := 999999
+
+	var search func(atkIdx int, cost int)
+	search = func(atkIdx int, cost int) {
+		if cost >= bestCost {
+			return
+		}
+		if atkIdx == need {
+			bestCost = cost
+			best = append([]parsedBuraCard(nil), current...)
+			return
+		}
 		for i, c := range hand {
-			if used[i] || !buraCardBeats(c, atk, trumpSuit) {
+			if used[i] || !buraCardBeats(c, attack[atkIdx], trumpSuit) {
 				continue
 			}
-			cost := c.points + c.strength
+			cCost := c.points + c.strength
 			if c.isTrump {
-				cost += 100
+				cCost += 100
 			}
-			if cost < bestCost {
-				bestCost = cost
-				bestIdx = i
-			}
+			used[i] = true
+			current[atkIdx] = c
+			search(atkIdx+1, cost+cCost)
+			used[i] = false
 		}
-		if bestIdx == -1 {
-			return nil
-		}
-		used[bestIdx] = true
-		chosen = append(chosen, hand[bestIdx])
 	}
-	return chosen
+	search(0, 0)
+	return best
 }
 
 func buraCardBeats(def parsedBuraCard, atk parsedBuraCard, trumpSuit string) bool {
@@ -202,7 +235,7 @@ func parseBuraCards(raws []string, trumpSuit string) []parsedBuraCard {
 		if len(raw) < 2 {
 			continue
 		}
-		suit := string(raw[len(raw)-1])
+		suit := strings.ToUpper(string(raw[len(raw)-1]))
 		rank := strings.ToUpper(raw[:len(raw)-1])
 		pts, str := buraRankStats(rank)
 		out = append(out, parsedBuraCard{
@@ -211,7 +244,7 @@ func parseBuraCards(raws []string, trumpSuit string) []parsedBuraCard {
 			rank:     rank,
 			points:   pts,
 			strength: str,
-			isTrump:  suit == trumpSuit,
+			isTrump:  suit == strings.ToUpper(trumpSuit),
 		})
 	}
 	return out
@@ -235,6 +268,8 @@ func buraRankStats(rank string) (int, int) {
 		return 0, 2
 	case "7":
 		return 0, 1
+	case "6":
+		return 0, 0
 	default:
 		return 0, 0
 	}

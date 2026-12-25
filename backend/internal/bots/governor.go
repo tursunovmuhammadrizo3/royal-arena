@@ -636,6 +636,45 @@ func parsePoolState(wins, losses, locked, avail, reserved, debt string) (PoolSta
 	return p, nil
 }
 
+func (g *Governor) ReleaseOrphanedReserve(ctx context.Context, keepReserved decimal.Decimal) (decimal.Decimal, error) {
+	if g.pool == nil {
+		return decimal.Zero, nil
+	}
+	if keepReserved.IsNegative() {
+		keepReserved = decimal.Zero
+	}
+
+	tx, err := g.pool.Begin(ctx)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("begin release orphaned reserve tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	poolState, err := lockPoolStateTx(ctx, tx)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if poolState.ReservedGivebackPool.LessThanOrEqual(keepReserved) {
+		if err := tx.Commit(ctx); err != nil {
+			return decimal.Zero, err
+		}
+		return decimal.Zero, nil
+	}
+
+	release := poolState.ReservedGivebackPool.Sub(keepReserved)
+	poolState.ReservedGivebackPool = keepReserved
+	poolState.AvailableGivebackPool = poolState.AvailableGivebackPool.Add(release)
+	if err := updatePoolStateTx(ctx, tx, poolState); err != nil {
+		return decimal.Zero, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return decimal.Zero, fmt.Errorf("commit release orphaned reserve tx: %w", err)
+	}
+	return release, nil
+}
+
 func decimalMin(a decimal.Decimal, b decimal.Decimal) decimal.Decimal {
 	if a.LessThan(b) {
 		return a

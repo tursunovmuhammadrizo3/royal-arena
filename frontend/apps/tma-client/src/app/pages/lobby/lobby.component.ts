@@ -155,6 +155,12 @@ export class LobbyComponent implements OnInit, OnDestroy {
         void this.refreshAll();
       }
     });
+    effect(() => {
+      const lobbyEvt = this.ws.lastLobbyUpdated();
+      if (lobbyEvt) {
+        void this.refreshAll();
+      }
+    });
   }
 
   ngOnInit(): void {

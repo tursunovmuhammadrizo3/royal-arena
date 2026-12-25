@@ -137,6 +137,7 @@ type MatchManager struct {
 	onHouseTableCreate      OnTableCreated
 	onHumanJoinedHouseTable OnHumanJoinedHouseTable
 	houseMatchSettler       HouseMatchSettler
+	onLobbyChanged          func(gameCode string, reason string)
 	pokerLive               PokerLiveProvider
 
 	mu             sync.Mutex
@@ -145,6 +146,19 @@ type MatchManager struct {
 	waitingIPs     map[int64]string
 	connectedUsers map[int64]int
 	userMatches    map[int64]map[int64]struct{}
+}
+
+type ActiveMatchSnapshot struct {
+	MatchID        int64
+	GameCode       string
+	TurnUserID     int64
+	PlayerIDs      []int64
+	IsBotOnly      bool
+	BotUserID      int64
+	HumanUserID    int64
+	StartedAt      time.Time
+	LastActivityAt time.Time
+	NudgeSentAt    time.Time
 }
 
 type activeMatch struct {
@@ -164,6 +178,9 @@ type activeMatch struct {
 
 	mu               sync.Mutex
 	finished         bool
+	startedAt        time.Time
+	lastActivityAt   time.Time
+	nudgeSentAt      time.Time
 	spectators       map[int64]struct{}
 	turnTimer        *time.Timer
 	turnTimerGen     uint64
@@ -253,6 +270,108 @@ func (m *MatchManager) SetHouseMatchSettler(cb HouseMatchSettler) {
 	m.houseMatchSettler = cb
 }
 
+func (m *MatchManager) SetOnLobbyChanged(cb func(gameCode string, reason string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onLobbyChanged = cb
+}
+
+func (m *MatchManager) notifyLobbyChanged(gameCode string, reason string) {
+	m.mu.Lock()
+	cb := m.onLobbyChanged
+	m.mu.Unlock()
+	if cb != nil {
+		cb(gameCode, reason)
+	}
+}
+
+func (m *MatchManager) SnapshotActiveMatches() []ActiveMatchSnapshot {
+	m.mu.Lock()
+	list := make([]*activeMatch, 0, len(m.matches))
+	for _, am := range m.matches {
+		list = append(list, am)
+	}
+	m.mu.Unlock()
+
+	out := make([]ActiveMatchSnapshot, 0, len(list))
+	for _, am := range list {
+		am.mu.Lock()
+		if !am.finished {
+			out = append(out, ActiveMatchSnapshot{
+				MatchID:        am.id,
+				GameCode:       am.gameCode,
+				TurnUserID:     am.game.CurrentTurn(),
+				PlayerIDs:      slices.Clone(am.playerIDs),
+				IsBotOnly:      am.isBotOnly,
+				BotUserID:      am.botUserID,
+				HumanUserID:    am.humanUserID,
+				StartedAt:      am.startedAt,
+				LastActivityAt: am.lastActivityAt,
+				NudgeSentAt:    am.nudgeSentAt,
+			})
+		}
+		am.mu.Unlock()
+	}
+	return out
+}
+
+func (m *MatchManager) GetMatchTurnSnapshot(matchID int64, userID int64) (GameEngine, string, bool) {
+	am := m.getActiveMatch(matchID)
+	if am == nil {
+		return nil, "", false
+	}
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	if am.finished || am.game.CurrentTurn() != userID {
+		return nil, "", false
+	}
+	stateJSON, err := am.game.Serialize()
+	if err != nil {
+		return nil, "", false
+	}
+	return newTurnSnapshot(am.game, userID, stateJSON), am.gameCode, true
+}
+
+func (m *MatchManager) MarkMatchNudged(matchID int64, at time.Time) {
+	am := m.getActiveMatch(matchID)
+	if am == nil {
+		return
+	}
+	am.mu.Lock()
+	if !am.finished {
+		am.nudgeSentAt = at
+	}
+	am.mu.Unlock()
+}
+
+func (m *MatchManager) TerminateStuckMatch(ctx context.Context, matchID int64, reason string) error {
+	am := m.getActiveMatch(matchID)
+	if am == nil {
+		return ErrMatchNotActive
+	}
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	if am.finished {
+		return nil
+	}
+	if !am.isBotOnly {
+		return ErrForbidden
+	}
+	stateJSON, err := am.game.Serialize()
+	if err != nil {
+		stateJSON = json.RawMessage(`{}`)
+	}
+	res := Result{
+		Finished:      true,
+		IsDraw:        true,
+		WagerEligible: false,
+	}
+	if reason == "" {
+		reason = "watchdog_reset"
+	}
+	return m.finishMatchLocked(ctx, am, res, stateJSON, reason)
+}
+
 func (m *MatchManager) CreateHouseBotWaitingTable(ctx context.Context, botID int64, rawGameCode string, stake decimal.Decimal, rawTimeControlSec int) (int64, error) {
 	if botID <= 0 {
 		return 0, ErrForbidden
@@ -303,7 +422,75 @@ func (m *MatchManager) CreateHouseBotWaitingTable(ctx context.Context, botID int
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit bot waiting table: %w", err)
 	}
+	m.notifyLobbyChanged(gameCode, "waiting_table_created")
 	return matchID, nil
+}
+
+func (m *MatchManager) RecoverOrphanedBotMatches(ctx context.Context, staleWaitingAge time.Duration) (int, error) {
+	if m.pool == nil {
+		return 0, nil
+	}
+	if staleWaitingAge <= 0 {
+		staleWaitingAge = 2 * time.Minute
+	}
+
+	rows, err := m.pool.Query(ctx, `
+		SELECT id FROM matches
+		WHERE is_bot_only = TRUE AND status IN ('waiting', 'playing', 'active')
+	`)
+	if err != nil {
+		return 0, fmt.Errorf("query orphaned bot-only matches: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if scanErr := rows.Scan(&id); scanErr == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+
+	cleaned := 0
+	for _, id := range ids {
+		if m.HasActiveMatch(id) {
+			continue
+		}
+		tag, execErr := m.pool.Exec(ctx, `
+			UPDATE matches
+			SET status = 'canceled', finished_at = NOW()
+			WHERE id = $1 AND is_bot_only = TRUE AND status IN ('waiting', 'playing', 'active')
+		`, id)
+		if execErr == nil {
+			cleaned += int(tag.RowsAffected())
+		}
+	}
+
+	cutoff := time.Now().UTC().Add(-staleWaitingAge)
+	tag, err := m.pool.Exec(ctx, `
+		UPDATE matches m
+		SET status = 'canceled', finished_at = NOW()
+		WHERE m.status = $1
+		  AND m.is_private = FALSE
+		  AND m.created_at < $2
+		  AND EXISTS (
+			SELECT 1 FROM match_players mp
+			JOIN users u ON u.id = mp.user_id
+			WHERE mp.match_id = m.id AND u.is_bot = TRUE
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM match_players mp
+			JOIN users u ON u.id = mp.user_id
+			WHERE mp.match_id = m.id AND u.is_bot = FALSE
+		  )
+	`, statusWaiting, cutoff)
+	if err != nil {
+		return cleaned, fmt.Errorf("cleanup stale bot waiting tables: %w", err)
+	}
+	cleaned += int(tag.RowsAffected())
+	if cleaned > 0 {
+		m.notifyLobbyChanged("", "orphans_recovered")
+	}
+	return cleaned, nil
 }
 
 func (m *MatchManager) CleanupStaleBotMatches(ctx context.Context, maxAge time.Duration) (int, error) {
@@ -317,8 +504,8 @@ func (m *MatchManager) CleanupStaleBotMatches(ctx context.Context, maxAge time.D
 
 	staleActiveRows, err := m.pool.Query(ctx, `
 		SELECT id FROM matches
-		WHERE status = $1 AND is_bot_only = TRUE AND created_at < $2
-	`, statusActive, cutoff)
+		WHERE status IN ('waiting', 'playing', 'active') AND is_bot_only = TRUE AND created_at < $1
+	`, cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("query stale bot active matches: %w", err)
 	}
@@ -333,19 +520,17 @@ func (m *MatchManager) CleanupStaleBotMatches(ctx context.Context, maxAge time.D
 
 	cleaned := 0
 	for _, id := range staleActiveIDs {
-		am := m.getActiveMatch(id)
-		if am != nil {
-			am.mu.Lock()
-			m.stopTimersLocked(am)
-			am.finished = true
-			am.mu.Unlock()
-			m.removeActiveMatch(am)
+		if am := m.getActiveMatch(id); am != nil {
+			if err := m.TerminateStuckMatch(ctx, id, "stale_cleanup"); err == nil {
+				cleaned++
+			}
+			continue
 		}
 		tag, execErr := m.pool.Exec(ctx, `
 			UPDATE matches
 			SET status = 'canceled', finished_at = NOW()
-			WHERE id = $1 AND status = $2 AND is_bot_only = TRUE
-		`, id, statusActive)
+			WHERE id = $1 AND status IN ('waiting', 'playing', 'active') AND is_bot_only = TRUE
+		`, id)
 		if execErr == nil {
 			cleaned += int(tag.RowsAffected())
 		}
@@ -362,11 +547,19 @@ func (m *MatchManager) CleanupStaleBotMatches(ctx context.Context, maxAge time.D
 			JOIN users u ON u.id = mp.user_id
 			WHERE mp.match_id = m.id AND u.is_bot = TRUE
 		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM match_players mp
+			JOIN users u ON u.id = mp.user_id
+			WHERE mp.match_id = m.id AND u.is_bot = FALSE
+		  )
 	`, statusWaiting, cutoff)
 	if err != nil {
 		return cleaned, fmt.Errorf("cleanup stale bot waiting tables: %w", err)
 	}
 	cleaned += int(tag.RowsAffected())
+	if cleaned > 0 {
+		m.notifyLobbyChanged("", "stale_cleanup")
+	}
 	return cleaned, nil
 }
 
@@ -620,6 +813,7 @@ func (m *MatchManager) CreateTable(ctx context.Context, creatorID int64, rawGame
 	m.mu.Unlock()
 
 	m.notifyTableCreated(table.ID, table.GameCode, creatorID, stake)
+	m.notifyLobbyChanged(table.GameCode, "table_created")
 	return table, nil
 }
 
@@ -958,6 +1152,7 @@ func (m *MatchManager) CancelTable(ctx context.Context, matchID int64, userID in
 	m.mu.Lock()
 	delete(m.waitingIPs, matchID)
 	m.mu.Unlock()
+	m.notifyLobbyChanged("", "table_canceled")
 
 	return nil
 }
@@ -983,6 +1178,8 @@ func (m *MatchManager) SubmitMove(ctx context.Context, matchID int64, playerID i
 		am.mu.Unlock()
 		return err
 	}
+	am.lastActivityAt = time.Now().UTC()
+	am.nudgeSentAt = time.Time{}
 
 	stateJSON, err := am.game.Serialize()
 	if err != nil {
@@ -1157,16 +1354,18 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 
 	_, whiteMs, blackMs, _ := readClockState(am.game)
 	if am.isBotOnly {
-		var winnerID any
-		if !res.IsDraw && res.WinnerID > 0 {
-			winnerID = res.WinnerID
-		}
-		if _, err := m.pool.Exec(ctx, `
-			UPDATE matches
-			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = $5, is_draw = $6, finished_at = NOW()
-			WHERE id = $7
-		`, statusFinished, stateJSON, whiteMs, blackMs, winnerID, res.IsDraw, am.id); err != nil {
-			m.logger.Error("persist_bot_only_match_failed", "match_id", am.id, "error", err)
+		if m.pool != nil {
+			var winnerID any
+			if !res.IsDraw && res.WinnerID > 0 {
+				winnerID = res.WinnerID
+			}
+			if _, err := m.pool.Exec(ctx, `
+				UPDATE matches
+				SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = $5, is_draw = $6, finished_at = NOW()
+				WHERE id = $7
+			`, statusFinished, stateJSON, whiteMs, blackMs, winnerID, res.IsDraw, am.id); err != nil {
+				m.logger.Error("persist_bot_only_match_failed", "match_id", am.id, "error", err)
+			}
 		}
 	} else if am.botUserID > 0 && am.humanUserID > 0 {
 		humanPayout, err := m.settleBotVsHumanMatch(ctx, am, res, stateJSON, whiteMs, blackMs)
@@ -1267,6 +1466,7 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 	if callback != nil {
 		callback(ctx, am.id, res)
 	}
+	m.notifyLobbyChanged(am.gameCode, "match_finished")
 
 	m.logger.Info("match_finished", "match_id", am.id, "game", am.gameCode, "winner_id", res.WinnerID, "is_draw", res.IsDraw, "reason", reason)
 	return nil

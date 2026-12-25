@@ -49,6 +49,12 @@ type onlineCountEnvelope struct {
 	Count int    `json:"count"`
 }
 
+type lobbyUpdatedEnvelope struct {
+	Type     string `json:"type"`
+	GameCode string `json:"game_code,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
 type Client struct {
 	hub        *Hub
 	conn       *websocket.Conn
@@ -119,6 +125,14 @@ func (h *Hub) BroadcastOnlineCount() {
 	h.BroadcastAll(onlineCountEnvelope{
 		Type:  "online_count",
 		Count: h.OnlineCount(),
+	})
+}
+
+func (h *Hub) BroadcastLobbyUpdated(gameCode string, reason string) {
+	h.BroadcastAll(lobbyUpdatedEnvelope{
+		Type:     "lobby_updated",
+		GameCode: gameCode,
+		Reason:   reason,
 	})
 }
 

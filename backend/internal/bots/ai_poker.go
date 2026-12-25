@@ -22,7 +22,7 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 		}
 	}
 	if hero == nil {
-		return PokerDecision{Action: "fold"}
+		return FallbackPokerAction(view, botUserID)
 	}
 
 	stack, _ := decimal.NewFromString(hero.Stack)
@@ -34,7 +34,11 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 	if bb.LessThanOrEqual(decimal.Zero) {
 		bb = decimal.RequireFromString("0.10")
 	}
+	if minRaise.LessThanOrEqual(decimal.Zero) {
+		minRaise = bb
+	}
 
+	hasAuthoritativeFlags := view.HeroSeatIndex == hero.SeatIndex && view.CurrentTurn == botUserID
 	toCall := currentBet.Sub(streetBet)
 	if toCall.IsNegative() {
 		toCall = decimal.Zero
@@ -43,10 +47,45 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 		toCall = stack
 	}
 
+	canCheck := toCall.IsZero()
+	canRaise := stack.GreaterThan(toCall)
+	minRaiseTotal := currentBet.Add(minRaise)
+	maxRaiseTotal := streetBet.Add(stack)
+	if hasAuthoritativeFlags {
+		canCheck = view.CanCheck
+		canRaise = view.CanRaise
+		if parsed, err := decimal.NewFromString(view.ToCall); err == nil && !parsed.IsNegative() {
+			toCall = parsed
+		}
+		if parsed, err := decimal.NewFromString(view.MinRaiseTotal); err == nil && parsed.GreaterThan(decimal.Zero) {
+			minRaiseTotal = parsed
+		}
+		if parsed, err := decimal.NewFromString(view.MaxRaiseTotal); err == nil && parsed.GreaterThan(decimal.Zero) {
+			maxRaiseTotal = parsed
+		}
+	}
+
+	clampRaise := func(target decimal.Decimal) (decimal.Decimal, bool) {
+		if !canRaise {
+			return decimal.Zero, false
+		}
+		rounded := target.Round(moneyScale)
+		if rounded.LessThan(minRaiseTotal) {
+			rounded = minRaiseTotal
+		}
+		if rounded.GreaterThan(maxRaiseTotal) {
+			rounded = maxRaiseTotal
+		}
+		if !rounded.GreaterThan(currentBet) || rounded.GreaterThan(streetBet.Add(stack)) {
+			return decimal.Zero, false
+		}
+		return rounded, true
+	}
+
 	strength := estimatePokerHandStrength(hero.HoleCards, view.Community)
 	roll, _ := cryptoRoll(100)
 
-	if toCall.IsZero() {
+	if canCheck || toCall.IsZero() {
 		raiseThreshold := 68
 		if mode == SkillGiveback {
 			raiseThreshold = 82
@@ -58,11 +97,8 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 			if betSize.LessThan(minRaise) {
 				betSize = minRaise
 			}
-			if betSize.GreaterThan(stack) {
-				betSize = stack
-			}
-			if betSize.GreaterThan(decimal.Zero) {
-				return PokerDecision{Action: "raise", Amount: streetBet.Add(betSize)}
+			if target, ok := clampRaise(streetBet.Add(betSize)); ok {
+				return PokerDecision{Action: "raise", Amount: target}
 			}
 		}
 		if mode != SkillGiveback && len(view.Community) > 0 && roll < int64(aggression/4) && stack.GreaterThan(minRaise) {
@@ -70,8 +106,8 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 			if cbet.LessThan(minRaise) {
 				cbet = minRaise
 			}
-			if cbet.LessThanOrEqual(stack) {
-				return PokerDecision{Action: "raise", Amount: streetBet.Add(cbet)}
+			if target, ok := clampRaise(streetBet.Add(cbet)); ok {
+				return PokerDecision{Action: "raise", Amount: target}
 			}
 		}
 		return PokerDecision{Action: "check"}
@@ -94,13 +130,9 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 		return PokerDecision{Action: "fold"}
 	}
 
-	if strength >= 82 && stack.GreaterThan(toCall.Add(minRaise)) {
-		raiseTarget := currentBet.Add(minRaise.Mul(decimal.NewFromInt(2)))
-		if raiseTarget.GreaterThan(streetBet.Add(stack)) {
-			raiseTarget = streetBet.Add(stack)
-		}
-		if raiseTarget.GreaterThan(currentBet) {
-			return PokerDecision{Action: "raise", Amount: raiseTarget}
+	if strength >= 82 && canRaise {
+		if target, ok := clampRaise(currentBet.Add(minRaise.Mul(decimal.NewFromInt(2)))); ok {
+			return PokerDecision{Action: "raise", Amount: target}
 		}
 	}
 
@@ -112,6 +144,39 @@ func ChoosePokerAction(view poker.TableView, botUserID int64, mode SkillMode, ag
 		return PokerDecision{Action: "call"}
 	}
 
+	return PokerDecision{Action: "fold"}
+}
+
+func FallbackPokerAction(view poker.TableView, botUserID int64) PokerDecision {
+	var hero *poker.SeatView
+	for i := range view.Seats {
+		if view.Seats[i].Occupied && view.Seats[i].UserID == botUserID {
+			hero = &view.Seats[i]
+			break
+		}
+	}
+	if hero == nil {
+		if view.CanCheck {
+			return PokerDecision{Action: "check"}
+		}
+		return PokerDecision{Action: "fold"}
+	}
+	if view.CanCheck {
+		return PokerDecision{Action: "check"}
+	}
+	streetBet, _ := decimal.NewFromString(hero.StreetBet)
+	currentBet, _ := decimal.NewFromString(view.CurrentBet)
+	bb, _ := decimal.NewFromString(view.BigBlind)
+	if bb.LessThanOrEqual(decimal.Zero) {
+		bb = decimal.RequireFromString("0.10")
+	}
+	toCall := currentBet.Sub(streetBet)
+	if toCall.LessThanOrEqual(decimal.Zero) {
+		return PokerDecision{Action: "check"}
+	}
+	if toCall.LessThanOrEqual(bb) {
+		return PokerDecision{Action: "call"}
+	}
 	return PokerDecision{Action: "fold"}
 }
 

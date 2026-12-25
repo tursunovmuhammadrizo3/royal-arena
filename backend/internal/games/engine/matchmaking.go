@@ -380,13 +380,18 @@ func (m *MatchManager) joinLockedMatchTx(
 }
 
 func (m *MatchManager) activateStartedMatch(am *activeMatch, turnUserID int64, turnSnap GameEngine) {
+	now := time.Now().UTC()
 	m.registerActiveMatch(am)
 
 	am.mu.Lock()
+	am.startedAt = now
+	am.lastActivityAt = now
+	am.nudgeSentAt = time.Time{}
 	m.resetTurnTimerLocked(am)
 	m.broadcastStateLocked(am)
 	am.mu.Unlock()
 
+	m.notifyLobbyChanged(am.gameCode, "match_started")
 	m.notifyMatchTurn(am.id, am.gameCode, turnUserID, turnSnap)
 }
 

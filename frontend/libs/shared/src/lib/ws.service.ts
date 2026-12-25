@@ -5,6 +5,7 @@ import type {
   WsConnectionState,
   WsErrorMessage,
   WsFinishedMessage,
+  WsLobbyUpdatedMessage,
   WsPokerHandFinishedMessage,
   WsPokerStateMessage,
   WsServerMessage,
@@ -30,6 +31,7 @@ export class WsService {
   readonly connected = signal<boolean>(false);
   readonly connectionState = signal<WsConnectionState>('disconnected');
   readonly onlineCount = signal<number>(0);
+  readonly lastLobbyUpdated = signal<WsLobbyUpdatedMessage | null>(null);
   readonly lastMessage = signal<WsServerMessage | null>(null);
   readonly lastState = signal<WsStateMessage | null>(null);
   readonly lastFinished = signal<WsFinishedMessage | null>(null);
@@ -215,6 +217,8 @@ export class WsService {
       this.lastPokerHandFinished.set(parsed);
     } else if (parsed.type === 'online_count') {
       this.onlineCount.set(parsed.count);
+    } else if (parsed.type === 'lobby_updated') {
+      this.lastLobbyUpdated.set(parsed);
     } else if (parsed.type === 'error') {
       this.lastError.set(parsed);
     }

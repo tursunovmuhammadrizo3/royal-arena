@@ -271,22 +271,27 @@ type table struct {
 	turnDeadline      time.Time
 	nextHandTimer     *time.Timer
 	nextHandGen       uint64
+	lastActivityAt    time.Time
+	idleSince         time.Time
 	lastShowdown      *TableShowdown
 	closed            bool
 }
 
 func newTable(cfg TableConfig) *table {
 	cfg = normalizeTableConfig(cfg)
+	now := time.Now().UTC()
 	return &table{
-		cfg:        cfg,
-		seats:      make([]*seatState, cfg.MaxSeats),
-		spectators: make(map[int64]struct{}),
-		dealerSeat: -1,
-		sbSeat:     -1,
-		bbSeat:     -1,
-		actionSeat: -1,
-		street:     streetWaiting,
-		community:  make([]card, 0, 5),
+		cfg:            cfg,
+		seats:          make([]*seatState, cfg.MaxSeats),
+		spectators:     make(map[int64]struct{}),
+		dealerSeat:     -1,
+		sbSeat:         -1,
+		bbSeat:         -1,
+		actionSeat:     -1,
+		street:         streetWaiting,
+		community:      make([]card, 0, 5),
+		lastActivityAt: now,
+		idleSince:      now,
 	}
 }
 
@@ -388,6 +393,9 @@ func (t *table) startHandLocked(now time.Time) (actionOutcome, error) {
 		t.bbSeat = -1
 		t.actionSeat = -1
 		t.turnDeadline = time.Time{}
+		if t.idleSince.IsZero() {
+			t.idleSince = now.UTC()
+		}
 		return actionOutcome{}, nil
 	}
 
@@ -411,6 +419,8 @@ func (t *table) startHandWithDeckLocked(deck []card, seed string, hash string, n
 	t.flopDealt = false
 	t.handActive = true
 	t.street = streetPreflop
+	t.lastActivityAt = now.UTC()
+	t.idleSince = time.Time{}
 
 	t.dealerSeat = t.nextSeatMatchingLocked(t.dealerSeat, func(s *seatState) bool {
 		return !s.isSittingOut && !s.pendingStand && s.stack.GreaterThan(decimal.Zero)
@@ -614,6 +624,7 @@ func (t *table) applyActionLocked(userID int64, rawPayload json.RawMessage, now 
 	if err := t.executeBettingActionLocked(seat, action, payload.Amount); err != nil {
 		return actionOutcome{}, err
 	}
+	t.lastActivityAt = now.UTC()
 	return t.progressAfterActionLocked(seat.index, now), nil
 }
 
@@ -642,6 +653,7 @@ func (t *table) handleTurnTimeoutLocked(expectedGen uint64, timedOutUserID int64
 	if seat.consecutiveTimeouts >= maxConsecutiveTimeouts {
 		seat.isSittingOut = true
 	}
+	t.lastActivityAt = now.UTC()
 
 	return t.progressAfterActionLocked(seat.index, now), true
 }
@@ -871,6 +883,9 @@ func (t *table) finishHandLocked(isShowdown bool) *completedHand {
 	t.actionSeat = -1
 	t.handActive = false
 	t.settling = true
+	nowUTC := time.Now().UTC()
+	t.lastActivityAt = nowUTC
+	t.idleSince = nowUTC
 
 	contributions := make([]potContribution, 0, t.cfg.MaxSeats)
 	for _, s := range t.seats {
