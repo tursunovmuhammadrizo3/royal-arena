@@ -31,6 +31,7 @@ import (
 	"pvp-platform/backend/internal/middleware"
 	"pvp-platform/backend/internal/retention"
 	"pvp-platform/backend/internal/server"
+	"pvp-platform/backend/internal/share"
 	"pvp-platform/backend/internal/tgbot"
 	"pvp-platform/backend/internal/ton"
 	"pvp-platform/backend/internal/tournament"
@@ -162,6 +163,26 @@ func run() error {
 		retentionService := retention.NewService(pool, walletService)
 		retention.NewHandler(retentionService, logger).RegisterRoutes(mux, authService.RequirePlayerAuth)
 
+		shareService := share.NewService(pool, share.Config{
+			PublicAppDomain: cfg.PublicAppDomain,
+			BotUsername:     cfg.TelegramBotUsername,
+		}, logger)
+		share.NewHandler(shareService, logger).RegisterRoutes(mux)
+
+		pollerWG.Add(1)
+		go func() {
+			defer pollerWG.Done()
+			shareService.StartCleanupLoop(ctx, 6*time.Hour)
+		}()
+
+		shareCreator := func(sCtx context.Context, userID int64, username string, gameCode string, winAmount decimal.Decimal, isFreeGame bool) (string, string, error) {
+			info, sErr := shareService.CreateVictoryCard(sCtx, userID, username, gameCode, winAmount, isFreeGame)
+			if sErr != nil {
+				return "", "", sErr
+			}
+			return info.ShareCardURL, info.ShareBotLink, nil
+		}
+
 		matchManager := engine.NewMatchManager(pool, walletService, engine.Config{
 			AppEnv:           cfg.Env,
 			TurnTimeout:      30 * time.Second,
@@ -172,6 +193,8 @@ func run() error {
 		matchManager.RegisterGame(bura.New)
 		matchManager.RegisterGame(chess.New)
 		matchManager.RegisterGame(poker.New)
+		matchManager.SetShareCardCreator(shareCreator)
+		matchManager.SetTelegramNotifier(tgBotHandler.SendMessage)
 		wsHub := ws.NewHub(matchManager, logger)
 		matchManager.SetBroadcaster(wsHub)
 		matchManager.SetOnLobbyChanged(wsHub.BroadcastLobbyUpdated)
@@ -183,6 +206,7 @@ func run() error {
 		if pokerErr != nil {
 			return pokerErr
 		}
+		pokerManager.SetShareCardCreator(shareCreator)
 		pokerManager.SetOnLobbyChanged(wsHub.BroadcastLobbyUpdated)
 		matchManager.SetPokerLiveProvider(pokerManager)
 
@@ -283,7 +307,9 @@ func run() error {
 		adminService.SetWithdrawalSender(tonService)
 		adminService.SetBotSyncer(&botSeederSyncer{seeder: bots.NewSeeder(pool, logger)})
 		if botScheduler != nil {
-			adminService.SetBotRuntime(&botRuntimeAdapter{scheduler: botScheduler})
+			adapter := &botRuntimeAdapter{scheduler: botScheduler}
+			adminService.SetBotRuntime(adapter)
+			adminService.SetResetController(adapter)
 		}
 		adminService.SetLogger(logger)
 		admin.NewHandler(adminService, logger).RegisterRoutes(mux, authService.RequireAdminAuth)
@@ -418,4 +444,12 @@ func (a *botRuntimeAdapter) RecoverNow(ctx context.Context) (admin.BotRecoveryRe
 		RecoveredPokerTables: res.RecoveredPokerTables,
 		ActiveTablesAfter:    res.ActiveTablesAfter,
 	}, err
+}
+
+func (a *botRuntimeAdapter) PauseAndClearRuntime() {
+	a.scheduler.PauseAndClearRuntime()
+}
+
+func (a *botRuntimeAdapter) ResumeAfterReset() {
+	a.scheduler.ResumeAfterReset()
 }

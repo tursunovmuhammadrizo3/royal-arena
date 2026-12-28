@@ -34,6 +34,7 @@ var (
 	ErrAlreadySeated         = errors.New("already seated at this table")
 	ErrNotSeated             = errors.New("not seated at this table")
 	ErrInvalidBuyIn          = errors.New("buy-in amount is outside table limits")
+	ErrMinStake              = errors.New("Minimal stavka 0.1 TON")
 	ErrInvalidRebuy          = errors.New("rebuy amount is invalid or exceeds max buy-in")
 	ErrTimeBankUnavailable   = errors.New("time bank is not available")
 	ErrCannotReRaise         = errors.New("cannot re-raise after short all-in")
@@ -57,6 +58,7 @@ type TableConfig struct {
 	TurnSeconds     int
 	TimeBankSeconds int
 	IsActive        bool
+	IsFreeGame      bool
 }
 
 type TableSummary struct {
@@ -72,6 +74,7 @@ type TableSummary struct {
 	TurnSeconds     int    `json:"turn_seconds"`
 	TimeBankSeconds int    `json:"time_bank_seconds"`
 	IsActive        bool   `json:"is_active"`
+	IsFreeGame      bool   `json:"is_free_game,omitempty"`
 	OccupiedSeats   int    `json:"occupied_seats"`
 	ActivePlayers   int    `json:"active_players"`
 	HandNumber      int64  `json:"hand_number"`
@@ -142,6 +145,7 @@ type TableView struct {
 	TurnSeconds     int            `json:"turn_seconds"`
 	TimeBankSeconds int            `json:"time_bank_seconds"`
 	IsActive        bool           `json:"is_active"`
+	IsFreeGame      bool           `json:"is_free_game,omitempty"`
 	HandNumber      int64          `json:"hand_number"`
 	HandActive      bool           `json:"hand_active"`
 	Street          string         `json:"street"`
@@ -176,6 +180,7 @@ type seatState struct {
 	username             string
 	displayName          string
 	isBot                bool
+	isTest               bool
 	clientIP             string
 	lockedBuyIn          decimal.Decimal
 	stack                decimal.Decimal
@@ -206,6 +211,7 @@ type completedHandPlayer struct {
 	userID       int64
 	seatIndex    int
 	isBot        bool
+	isTest       bool
 	betAmount    decimal.Decimal
 	payoutAmount decimal.Decimal
 	stackAfter   decimal.Decimal
@@ -229,6 +235,7 @@ type completedHand struct {
 	rakeAmount  decimal.Decimal
 	rngSeedHash string
 	rngSeed     string
+	isFreeGame  bool
 	flopDealt   bool
 	isShowdown  bool
 	showdown    *TableShowdown
@@ -302,6 +309,10 @@ func normalizeTableConfig(cfg TableConfig) TableConfig {
 	if cfg.TimeBankSeconds <= 0 {
 		cfg.TimeBankSeconds = defaultTimeBankSeconds
 	}
+	if cfg.IsFreeGame {
+		cfg.RakePct = decimal.Zero
+		cfg.RakeCap = decimal.Zero
+	}
 	return cfg
 }
 
@@ -338,6 +349,7 @@ func (t *table) summaryLocked() TableSummary {
 		TurnSeconds:     t.cfg.TurnSeconds,
 		TimeBankSeconds: t.cfg.TimeBankSeconds,
 		IsActive:        t.cfg.IsActive,
+		IsFreeGame:      t.cfg.IsFreeGame,
 		OccupiedSeats:   occupied,
 		ActivePlayers:   active,
 		HandNumber:      t.handNumber,
@@ -908,7 +920,10 @@ func (t *table) finishHandLocked(isShowdown bool) *completedHand {
 
 	pots := buildPots(contributions)
 	totalPot := totalContributionPot(contributions)
-	rake := calculateRake(totalPot, t.cfg.RakePct, t.cfg.RakeCap, t.flopDealt)
+	rake := decimal.Zero
+	if !t.cfg.IsFreeGame {
+		rake = calculateRake(totalPot, t.cfg.RakePct, t.cfg.RakeCap, t.flopDealt)
+	}
 	potRakes := distributeRakeAcrossPots(pots, rake)
 
 	payoutBySeat := make(map[int]decimal.Decimal, len(contributions))
@@ -1030,6 +1045,7 @@ func (t *table) finishHandLocked(isShowdown bool) *completedHand {
 			userID:       s.userID,
 			seatIndex:    s.index,
 			isBot:        s.isBot,
+			isTest:       s.isTest,
 			betAmount:    c.amount,
 			payoutAmount: payout,
 			stackAfter:   s.stack,
@@ -1093,6 +1109,7 @@ func (t *table) finishHandLocked(isShowdown bool) *completedHand {
 		rakeAmount:  rake,
 		rngSeedHash: t.rngSeedHash,
 		rngSeed:     t.rngSeed,
+		isFreeGame:  t.cfg.IsFreeGame,
 		flopDealt:   t.flopDealt,
 		isShowdown:  isShowdown,
 		showdown:    showdown,
@@ -1257,6 +1274,7 @@ func (t *table) stateForPlayerLocked(userID int64) TableView {
 		TurnSeconds:     t.cfg.TurnSeconds,
 		TimeBankSeconds: t.cfg.TimeBankSeconds,
 		IsActive:        t.cfg.IsActive,
+		IsFreeGame:      t.cfg.IsFreeGame,
 		HandNumber:      t.handNumber,
 		HandActive:      t.handActive,
 		Street:          t.street,

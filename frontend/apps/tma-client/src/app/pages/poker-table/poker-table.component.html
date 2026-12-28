@@ -110,7 +110,7 @@
               @for (pot of displayedPots(); track $index) {
                 <app-chip-stack
                   [amount]="pot.amount"
-                  [unit]="displayUnit()"
+                  [unit]="chipUnit()"
                   [bigBlind]="bigBlindRaw()"
                   [label]="displayedPots().length > 1 ? pot.label : ''"
                   [compact]="displayedPots().length > 1"
@@ -149,7 +149,7 @@
               >
                 <app-chip-stack
                   [amount]="seat.street_bet || '0'"
-                  [unit]="displayUnit()"
+                  [unit]="chipUnit()"
                   [bigBlind]="bigBlindRaw()"
                   [compact]="true"
                   orientation="column"
@@ -256,7 +256,7 @@
               >
                 <app-chip-stack
                   [amount]="hero.street_bet || '0'"
-                  [unit]="displayUnit()"
+                  [unit]="chipUnit()"
                   [bigBlind]="bigBlindRaw()"
                   [compact]="true"
                   size="sm"
@@ -332,7 +332,7 @@
               >
                 <app-chip-stack
                   [amount]="guest.street_bet || '0'"
-                  [unit]="displayUnit()"
+                  [unit]="chipUnit()"
                   [bigBlind]="bigBlindRaw()"
                   [compact]="true"
                   size="sm"
@@ -417,6 +417,7 @@
       </footer>
     } @else {
     <app-poker-dock
+      [isFreeTable]="isFreeTable()"
       [isHeroSeated]="isHeroSeated()"
       [heroSittingOut]="!!heroSeat()?.is_sitting_out"
       [isHeroTurn]="isHeroTurn()"
@@ -449,6 +450,7 @@
 </section>
 
 <app-poker-sheets
+  [isFreeTable]="isFreeTable()"
   [tableName]="tableName()"
   [maxSeats]="maxSeats()"
   [walletBalanceRaw]="session.balanceText()"
@@ -504,3 +506,24 @@
   (confirmCashOutClick)="confirmCashOut()"
   (copyClick)="copyText($event.value, $event.label)"
 />
+
+<app-bottom-sheet
+  [open]="pokerStoryShare() !== null"
+  title="Крупная победа!"
+  subtitle="Поделитесь выигрышем в истории Telegram"
+  (closed)="pokerStoryShare.set(null)"
+>
+  @if (pokerStoryShare(); as share) {
+    <div style="display: flex; flex-direction: column; gap: 12px;">
+      <app-story-share-card
+        [shareCardUrl]="share.shareCardUrl"
+        [shareBotLink]="share.shareBotLink"
+        [amountText]="share.amountText"
+        gameTitle="Покер"
+      />
+      <button type="button" class="btn btn-secondary" style="width: 100%;" (click)="pokerStoryShare.set(null)">
+        Закрыть
+      </button>
+    </div>
+  }
+</app-bottom-sheet>

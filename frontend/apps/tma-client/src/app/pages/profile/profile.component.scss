@@ -421,3 +421,35 @@
 .full-btn {
   width: 100%;
 }
+
+.ticket-banner {
+  padding: 13px 14px;
+  background:
+    radial-gradient(circle at 90% 50%, rgba(245, 183, 0, 0.18) 0%, transparent 60%),
+    #1A2C38;
+  box-shadow: var(--shadow-surface), inset 0 0 0 1px rgba(245, 183, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ticket-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ticket-title {
+  font-size: 14px;
+  font-weight: 900;
+  color: #FFFFFF;
+}
+
+.ticket-sub {
+  font-size: 11.5px;
+  color: #B1BAD3;
+}
+
+.ticket-cta {
+  width: 100%;
+}

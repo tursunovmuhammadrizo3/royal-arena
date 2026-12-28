@@ -71,9 +71,12 @@ func (s *Service) ProcessDepositReferral(ctx context.Context, depositorID int64,
 		return nil
 	}
 
-	var referrerID *int64
-	err = tx.QueryRow(ctx, "SELECT referrer_id FROM users WHERE id = $1", depositorID).Scan(&referrerID)
-	if errors.Is(err, pgx.ErrNoRows) || referrerID == nil || *referrerID == depositorID {
+	var (
+		referrerID *int64
+		isTest     bool
+	)
+	err = tx.QueryRow(ctx, "SELECT referrer_id, is_test FROM users WHERE id = $1", depositorID).Scan(&referrerID, &isTest)
+	if errors.Is(err, pgx.ErrNoRows) || isTest || referrerID == nil || *referrerID == depositorID {
 		return nil
 	}
 	if err != nil {
@@ -127,12 +130,13 @@ func (s *Service) GetReferralStats(ctx context.Context, userID int64) (ReferralS
 	)
 	if err := s.pool.QueryRow(ctx, `
 		SELECT u.public_code,
-			(SELECT COUNT(*) FROM users WHERE referrer_id = $1 AND is_bot = FALSE),
+			(SELECT COUNT(*) FROM users WHERE referrer_id = $1 AND is_bot = FALSE AND is_test = FALSE),
 			(SELECT COUNT(DISTINCT ct.user_id)
 			 FROM crypto_transfers ct
 			 JOIN users u ON u.id = ct.user_id
 			 WHERE u.referrer_id = $1
 			   AND u.is_bot = FALSE
+			   AND u.is_test = FALSE
 			   AND ct.direction = $2
 			   AND ct.status = $3),
 			(SELECT COALESCE(SUM(amount), 0)::text

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -37,7 +38,29 @@ const (
 	pokerBotMinThinkMs      = 1500
 	pokerBotMaxThinkMs      = 4000
 	moveHistoryWindow       = 5 * time.Minute
+	jitterMinSeconds        = 180
+	jitterMaxSeconds        = 420
+	sharkCacheTTL           = 15 * time.Second
 )
+
+var tashkentZone = time.FixedZone("Asia/Tashkent", 5*3600)
+
+type gameActivityPlan struct {
+	waiting int
+	live    int
+}
+
+type circadianActivityPlan struct {
+	targetOnlineBots int
+	pokerActiveSeats int
+	pokerTables      int
+	games            map[string]gameActivityPlan
+}
+
+type sharkCacheEntry struct {
+	blocked   bool
+	expiresAt time.Time
+}
 
 type reservation struct {
 	mode     SkillMode
@@ -77,12 +100,16 @@ type Scheduler struct {
 	recoverWakeCh chan struct{}
 
 	mu                    sync.Mutex
+	paused                bool
 	botsByID              map[int64]BotRecord
 	botList               []BotRecord
 	matchReservations     map[int64]reservation
 	pokerHandReservations map[int64]reservation
 	pokerSessions         map[int64]pokerSeatSession
 	pendingTables         map[int64]struct{}
+	sharkCache            map[int64]sharkCacheEntry
+	cachedPlan            circadianActivityPlan
+	nextJitterAt          time.Time
 	wg                    sync.WaitGroup
 
 	metricsMu               sync.Mutex
@@ -128,6 +155,7 @@ func NewScheduler(
 		pokerHandReservations: make(map[int64]reservation),
 		pokerSessions:         make(map[int64]pokerSeatSession),
 		pendingTables:         make(map[int64]struct{}),
+		sharkCache:            make(map[int64]sharkCacheEntry),
 		watchdogDayKey:        time.Now().UTC().Format("2006-01-02"),
 	}
 }
@@ -138,6 +166,19 @@ func (s *Scheduler) Start() {
 		s.matchManager.SetOnHouseMatchTurn(s.OnMatchTurn)
 		s.matchManager.SetOnHumanJoinedHouseTable(s.OnHumanJoinedHouseTable)
 		s.matchManager.SetHouseMatchSettler(s.OnHouseMatchSettled)
+		if s.governor != nil {
+			s.matchManager.SetBotJoinGate(s.governor.CanBotJoin1v1)
+			s.matchManager.SetBotRematchGate(func(ctx context.Context, humanID int64, _ int64, stake decimal.Decimal, isFreeGame bool) (bool, error) {
+				if isFreeGame {
+					settings, err := s.governor.GetSettings(ctx)
+					if err != nil {
+						return false, err
+					}
+					return settings.Enabled, nil
+				}
+				return s.governor.CanBotJoin1v1(ctx, humanID, stake)
+			})
+		}
 	}
 	if s.pokerManager != nil {
 		s.pokerManager.SetOnHousePokerTurn(s.OnPokerTurn)
@@ -183,6 +224,40 @@ func (s *Scheduler) Stop() {
 	s.metricsMu.Lock()
 	s.schedulerAlive = false
 	s.metricsMu.Unlock()
+}
+
+func (s *Scheduler) PauseAndClearRuntime() {
+	s.mu.Lock()
+	s.paused = true
+	clear(s.matchReservations)
+	clear(s.pokerHandReservations)
+	clear(s.pokerSessions)
+	clear(s.pendingTables)
+	clear(s.sharkCache)
+	s.nextJitterAt = time.Time{}
+	s.mu.Unlock()
+
+	if s.matchManager != nil {
+		s.matchManager.ClearAllMatches()
+	}
+	if s.pokerManager != nil {
+		s.pokerManager.ClearAllTables()
+	}
+}
+
+func (s *Scheduler) ResumeAfterReset() {
+	s.mu.Lock()
+	s.paused = false
+	s.nextJitterAt = time.Time{}
+	clear(s.sharkCache)
+	s.mu.Unlock()
+	s.wakeScheduler()
+}
+
+func (s *Scheduler) isPaused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paused
 }
 
 func (s *Scheduler) IsBot(userID int64) bool {
@@ -430,6 +505,9 @@ func (s *Scheduler) schedulerLoop(ctx context.Context) error {
 }
 
 func (s *Scheduler) runSchedulerTick(ctx context.Context) {
+	if s.isPaused() {
+		return
+	}
 	tickCtx, cancel := context.WithTimeout(ctx, defaultTickTimeout)
 	defer cancel()
 
@@ -459,6 +537,9 @@ func (s *Scheduler) runWatchdog(ctx context.Context) {
 }
 
 func (s *Scheduler) runWatchdogAt(ctx context.Context, now time.Time) {
+	if s.isPaused() {
+		return
+	}
 	recoveries := 0
 
 	if s.matchManager != nil {
@@ -594,8 +675,26 @@ func (s *Scheduler) OnHumanJoinedHouseTable(matchID int64, gameCode string, huma
 	s.mu.Unlock()
 }
 
+func computeHumanWaitDelayMs(minSec int, maxSec int, rollFn func(int64) (int64, error)) int64 {
+	if minSec <= 0 {
+		minSec = 8
+	}
+	if maxSec < minSec {
+		maxSec = minSec
+	}
+	baseMs := int64(minSec) * 1000
+	spanMs := int64(maxSec-minSec) * 1000
+	if spanMs <= 0 || rollFn == nil {
+		return baseMs
+	}
+	if r, err := rollFn(spanMs + 1); err == nil {
+		return baseMs + r
+	}
+	return baseMs
+}
+
 func (s *Scheduler) OnTableCreated(matchID int64, gameCode string, creatorID int64, stake decimal.Decimal) {
-	if s.IsBot(creatorID) {
+	if s.IsBot(creatorID) || s.isPaused() {
 		return
 	}
 	s.mu.Lock()
@@ -606,10 +705,17 @@ func (s *Scheduler) OnTableCreated(matchID int64, gameCode string, creatorID int
 	s.pendingTables[matchID] = struct{}{}
 	s.mu.Unlock()
 
-	delayMs := int64(4000)
-	if r, err := cryptoRoll(10000); err == nil {
-		delayMs += r
+	minWait := 8
+	maxWait := 18
+	if s.governor != nil {
+		cfgCtx, cancelCfg := context.WithTimeout(s.ctx, 3*time.Second)
+		if settings, err := s.governor.GetSettings(cfgCtx); err == nil {
+			minWait = settings.HumanMatchmakingWaitMin
+			maxWait = settings.HumanMatchmakingWaitMax
+		}
+		cancelCfg()
 	}
+	delayMs := computeHumanWaitDelayMs(minWait, maxWait, cryptoRoll)
 
 	safeGo(&s.wg, s.logger, "bot_join_table", func() {
 		defer func() {
@@ -625,51 +731,58 @@ func (s *Scheduler) OnTableCreated(matchID int64, gameCode string, creatorID int
 			return
 		case <-timer.C:
 		}
+		if s.isPaused() {
+			return
+		}
 
 		opCtx, cancel := context.WithTimeout(s.ctx, defaultTickTimeout)
 		defer cancel()
 
-		canJoin, err := s.governor.CanBotJoin1v1(opCtx, creatorID, stake)
-		if err != nil || !canJoin {
-			return
+		isFreeGame := s.matchManager.IsFreeMatch(opCtx, matchID)
+		if isFreeGame {
+			settings, sErr := s.governor.GetSettings(opCtx)
+			if sErr != nil || !settings.Enabled {
+				return
+			}
+		} else {
+			canJoin, err := s.governor.CanBotJoin1v1(opCtx, creatorID, stake)
+			if err != nil || !canJoin {
+				return
+			}
 		}
 
-		bot, ok := s.pickBotForGame(gameCode)
+		bot, ok := s.pickBotForGameNearELO(opCtx, gameCode, creatorID)
 		if !ok {
 			return
 		}
 
-		mode, reserved, err := s.governor.DecideSkillModeAndReserve(opCtx, gameCode, creatorID, stake)
-		if err != nil {
-			s.logger.Error("bot_decide_skill_failed", "match_id", matchID, "error", err)
-			return
-		}
-
-		s.mu.Lock()
-		s.matchReservations[matchID] = reservation{
-			mode:     mode,
-			reserved: reserved,
-			humanID:  creatorID,
-		}
-		s.mu.Unlock()
-
-		if err := s.matchManager.JoinHouseBotTable(opCtx, matchID, bot.UserID); err != nil {
-			if reserved.GreaterThan(decimal.Zero) {
-				_ = s.governor.SettleBotVsHuman(opCtx, SettlementInput{
-					GameCode:       gameCode,
-					ReferenceType:  "match_abort",
-					ReferenceID:    matchID,
-					HumanUserID:    creatorID,
-					BotUserID:      bot.UserID,
-					HumanBet:       decimal.Zero,
-					HumanPayout:    decimal.Zero,
-					SkillModeUsed:  mode,
-					ReservedAmount: reserved,
-				})
+		mode := SkillStrong
+		reserved := decimal.Zero
+		if !isFreeGame {
+			var err error
+			mode, reserved, err = s.governor.DecideSkillModeAndReserve(opCtx, gameCode, creatorID, stake)
+			if err != nil {
+				s.logger.Error("bot_decide_skill_failed", "match_id", matchID, "error", err)
+				return
 			}
 			s.mu.Lock()
-			delete(s.matchReservations, matchID)
+			s.matchReservations[matchID] = reservation{
+				mode:     mode,
+				reserved: reserved,
+				humanID:  creatorID,
+			}
 			s.mu.Unlock()
+		}
+
+		if err := s.matchManager.JoinHouseBotTable(opCtx, matchID, bot.UserID); err != nil {
+			if !isFreeGame {
+				if reserved.GreaterThan(decimal.Zero) {
+					_ = s.governor.ReleaseReservation(opCtx, reserved)
+				}
+				s.mu.Lock()
+				delete(s.matchReservations, matchID)
+				s.mu.Unlock()
+			}
 		}
 	})
 }
@@ -687,6 +800,9 @@ func (s *Scheduler) skillModeForBot(matchID int64, botUserID int64) SkillMode {
 }
 
 func (s *Scheduler) OnMatchTurn(matchID int64, gameCode string, turnUserID int64, eng engine.GameEngine) {
+	if s.isPaused() {
+		return
+	}
 	s.mu.Lock()
 	bot, isBot := s.botsByID[turnUserID]
 	res, hasRes := s.matchReservations[matchID]
@@ -819,6 +935,9 @@ func (s *Scheduler) OnHouseMatchSettled(ctx context.Context, matchID int64, game
 }
 
 func (s *Scheduler) OnPokerTurn(tableID int64, seatUserID int64, state poker.TableView) {
+	if s.isPaused() {
+		return
+	}
 	s.mu.Lock()
 	bot, isBot := s.botsByID[seatUserID]
 	s.mu.Unlock()
@@ -827,6 +946,7 @@ func (s *Scheduler) OnPokerTurn(tableID int64, seatUserID int64, state poker.Tab
 	}
 
 	mode := s.resolvePokerSkillMode(tableID, state, bot)
+	headsUpVsShark := s.isTableHeadsUpVsShark(tableID, state)
 
 	safeGo(&s.wg, s.logger, "bot_poker_turn", func() {
 		thinkMs := pokerBotMinThinkMs
@@ -840,19 +960,71 @@ func (s *Scheduler) OnPokerTurn(tableID int64, seatUserID int64, state poker.Tab
 			return
 		case <-timer.C:
 		}
+		if s.isPaused() {
+			return
+		}
 
-		s.executePokerBotAction(tableID, seatUserID, state, bot, mode)
+		s.executePokerBotAction(tableID, seatUserID, state, bot, mode, headsUpVsShark)
 	})
 }
 
-func (s *Scheduler) executePokerBotAction(tableID int64, seatUserID int64, state poker.TableView, bot BotRecord, mode SkillMode) bool {
+func (s *Scheduler) isTableHeadsUpVsShark(_ int64, state poker.TableView) bool {
+	if s.governor == nil {
+		return false
+	}
+	activeCount := 0
+	var humanID int64
+	humanCount := 0
+	for _, seat := range state.Seats {
+		if !seat.Occupied || !seat.InHand || seat.Folded {
+			continue
+		}
+		activeCount++
+		if !s.IsBot(seat.UserID) {
+			humanCount++
+			humanID = seat.UserID
+		}
+	}
+	if activeCount > 2 || humanCount != 1 || humanID <= 0 {
+		return false
+	}
+	return s.isHumanSharkBlockedCached(s.ctx, humanID)
+}
+
+func (s *Scheduler) isHumanSharkBlockedCached(ctx context.Context, userID int64) bool {
+	if s.governor == nil || userID <= 0 {
+		return false
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	entry, ok := s.sharkCache[userID]
+	s.mu.Unlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.blocked
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	blocked, err := s.governor.IsUserSharkBlocked(opCtx, userID)
+	cancel()
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	s.sharkCache[userID] = sharkCacheEntry{
+		blocked:   blocked,
+		expiresAt: now.Add(sharkCacheTTL),
+	}
+	s.mu.Unlock()
+	return blocked
+}
+
+func (s *Scheduler) executePokerBotAction(tableID int64, seatUserID int64, state poker.TableView, bot BotRecord, mode SkillMode, headsUpVsShark bool) bool {
 	if s.pokerManager == nil {
 		return false
 	}
 	opCtx, cancel := context.WithTimeout(s.ctx, defaultTickTimeout)
 	defer cancel()
 
-	decision := choosePokerActionSafe(state, seatUserID, mode, bot.Aggression, s.logger)
+	decision := choosePokerActionSafe(state, seatUserID, mode, bot.Aggression, headsUpVsShark, s.logger)
 	err := s.pokerManager.ApplyHouseBotAction(opCtx, tableID, seatUserID, decision.Action, decision.Amount)
 	if err == nil {
 		s.recordBotMove()
@@ -880,17 +1052,7 @@ func (s *Scheduler) OnPokerHandFinished(tableID int64, _ poker.TableView) {
 	if ok && res.reserved.GreaterThan(decimal.Zero) && s.governor != nil {
 		opCtx, cancel := context.WithTimeout(s.ctx, defaultTickTimeout)
 		defer cancel()
-		_ = s.governor.SettleBotVsHuman(opCtx, SettlementInput{
-			GameCode:       "poker",
-			ReferenceType:  "poker_hand_release",
-			ReferenceID:    tableID,
-			HumanUserID:    res.humanID,
-			BotUserID:      0,
-			HumanBet:       decimal.Zero,
-			HumanPayout:    decimal.Zero,
-			SkillModeUsed:  res.mode,
-			ReservedAmount: res.reserved,
-		})
+		_ = s.governor.ReleaseReservation(opCtx, res.reserved)
 	}
 }
 
@@ -968,6 +1130,9 @@ func (s *Scheduler) resolvePokerSkillMode(tableID int64, state poker.TableView, 
 		return SkillApex
 	}
 
+	if state.IsFreeGame {
+		return SkillStrong
+	}
 	bb, _ := decimal.NewFromString(state.BigBlind)
 	if bb.LessThanOrEqual(decimal.Zero) {
 		bb = decimal.RequireFromString("0.10")
@@ -993,6 +1158,133 @@ func (s *Scheduler) resolvePokerSkillMode(tableID int64, state poker.TableView, 
 	return mode
 }
 
+func computeCircadianPlan(now time.Time, minNight int, maxPeak int, rollFn func(int64) (int64, error)) circadianActivityPlan {
+	if minNight < 12 {
+		minNight = 12
+	}
+	if maxPeak < minNight {
+		maxPeak = minNight + 8
+	}
+	if maxPeak > 48 {
+		maxPeak = 48
+	}
+	rollRange := func(lo int, hi int) int {
+		if hi <= lo {
+			return lo
+		}
+		if rollFn == nil {
+			return (lo + hi) / 2
+		}
+		if r, err := rollFn(int64(hi - lo + 1)); err == nil {
+			return lo + int(r)
+		}
+		return (lo + hi) / 2
+	}
+
+	localHour := now.In(tashkentZone).Hour()
+	var (
+		onlineLo, onlineHi     int
+		chessLo, chessHi       int
+		buraLo, buraHi         int
+		checkersLo, checkersHi int
+		pokerTblLo, pokerTblHi int
+		pokerPlLo, pokerPlHi   int
+	)
+	switch {
+	case localHour >= 2 && localHour <= 7:
+		onlineLo, onlineHi = minNight, minInt(20, maxPeak)
+		chessLo, chessHi = 1, 2
+		buraLo, buraHi = 1, 2
+		checkersLo, checkersHi = 1, 2
+		pokerTblLo, pokerTblHi = 2, 3
+		pokerPlLo, pokerPlHi = 5, 10
+	case localHour >= 8 && localHour <= 12:
+		onlineLo, onlineHi = maxInt(minNight, 18), minInt(28, maxPeak)
+		chessLo, chessHi = 1, 3
+		buraLo, buraHi = 1, 3
+		checkersLo, checkersHi = 1, 2
+		pokerTblLo, pokerTblHi = 2, 3
+		pokerPlLo, pokerPlHi = 7, 13
+	case localHour >= 13 && localHour <= 17:
+		onlineLo, onlineHi = maxInt(minNight, 24), minInt(36, maxPeak)
+		chessLo, chessHi = 2, 4
+		buraLo, buraHi = 1, 3
+		checkersLo, checkersHi = 1, 3
+		pokerTblLo, pokerTblHi = 2, 4
+		pokerPlLo, pokerPlHi = 9, 15
+	default:
+		onlineLo, onlineHi = maxInt(minNight, 32), minInt(48, maxInt(maxPeak, 32))
+		chessLo, chessHi = 2, 5
+		buraLo, buraHi = 2, 4
+		checkersLo, checkersHi = 1, 4
+		pokerTblLo, pokerTblHi = 3, 4
+		pokerPlLo, pokerPlHi = 11, 18
+	}
+
+	targetOnline := rollRange(onlineLo, onlineHi)
+	chessTotal := rollRange(chessLo, chessHi)
+	buraTotal := rollRange(buraLo, buraHi)
+	checkersTotal := rollRange(checkersLo, checkersHi)
+	pokerTables := rollRange(pokerTblLo, pokerTblHi)
+	pokerSeats := rollRange(pokerPlLo, pokerPlHi)
+
+	if chessTotal == buraTotal && buraTotal == checkersTotal {
+		if chessTotal < 5 {
+			chessTotal++
+		} else if checkersTotal > 1 {
+			checkersTotal--
+		} else if buraTotal > 1 {
+			buraTotal--
+		}
+	}
+
+	splitWaitLive := func(total int) gameActivityPlan {
+		if total <= 1 {
+			if rollRange(0, 1) == 0 {
+				return gameActivityPlan{waiting: 1, live: 0}
+			}
+			return gameActivityPlan{waiting: 0, live: 1}
+		}
+		waiting := 1
+		if total >= 4 {
+			waiting = rollRange(1, 2)
+		}
+		live := total - waiting
+		if live < 1 {
+			live = 1
+			waiting = total - 1
+		}
+		return gameActivityPlan{waiting: waiting, live: live}
+	}
+
+	return circadianActivityPlan{
+		targetOnlineBots: targetOnline,
+		pokerActiveSeats: pokerSeats,
+		pokerTables:      pokerTables,
+		games: map[string]gameActivityPlan{
+			"chess":    splitWaitLive(chessTotal),
+			"bura":     splitWaitLive(buraTotal),
+			"checkers": splitWaitLive(checkersTotal),
+		},
+	}
+}
+
+func (s *Scheduler) currentCircadianPlan(now time.Time, settings BotSettings) circadianActivityPlan {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.nextJitterAt.IsZero() && now.Before(s.nextJitterAt) && len(s.cachedPlan.games) == 3 {
+		return s.cachedPlan
+	}
+	plan := computeCircadianPlan(now, settings.MinOnlineNight, settings.MaxOnlinePeak, cryptoRoll)
+	jitterSec := int64(jitterMinSeconds)
+	if r, err := cryptoRoll(int64(jitterMaxSeconds - jitterMinSeconds + 1)); err == nil {
+		jitterSec += r
+	}
+	s.cachedPlan = plan
+	s.nextJitterAt = now.Add(time.Duration(jitterSec) * time.Second)
+	return plan
+}
+
 func (s *Scheduler) reconcileAmbientMatches(ctx context.Context) {
 	if s.pool == nil || s.matchManager == nil || s.governor == nil {
 		return
@@ -1006,11 +1298,14 @@ func (s *Scheduler) reconcileAmbientMatches(ctx context.Context) {
 		return
 	}
 
-	games := []string{"bura", "chess", "checkers"}
-	microStakes := []string{"0.20", "0.25", "0.50"}
+	plan := s.currentCircadianPlan(time.Now().UTC(), settings)
+	games := []string{"chess", "bura", "checkers"}
+	waitingStakes := []string{"0.10", "0.25", "0.50"}
+	liveStakes := []string{"0.10", "0.25", "0.50", "1.00"}
 	chessClocks := []int{180, 300, 600}
 
-	for idx, gameCode := range games {
+	for _, gameCode := range games {
+		gp := plan.games[gameCode]
 		var openWaitingCount int
 		if err := s.pool.QueryRow(ctx, `
 			SELECT COUNT(*)
@@ -1047,17 +1342,43 @@ func (s *Scheduler) reconcileAmbientMatches(ctx context.Context) {
 			continue
 		}
 
-		desiredOpen := 1
-		if r, rErr := cryptoRoll(2); rErr == nil && r == 1 {
-			desiredOpen = 2
+		desiredOpen := gp.waiting
+		if openWaitingCount > desiredOpen {
+			excess := openWaitingCount - desiredOpen
+			_, _ = s.pool.Exec(ctx, `
+				UPDATE matches
+				SET status = 'canceled', finished_at = NOW()
+				WHERE id IN (
+					SELECT m.id
+					FROM matches m
+					JOIN games g ON g.id = m.game_id
+					WHERE m.status = 'waiting'
+					  AND m.is_private = FALSE
+					  AND g.code = $1
+					  AND m.created_at < NOW() - INTERVAL '90 seconds'
+					  AND EXISTS (
+						SELECT 1 FROM match_players mp
+						JOIN users u ON u.id = mp.user_id
+						WHERE mp.match_id = m.id AND u.is_bot = TRUE
+					  )
+					  AND NOT EXISTS (
+						SELECT 1 FROM match_players mp
+						JOIN users u ON u.id = mp.user_id
+						WHERE mp.match_id = m.id AND u.is_bot = FALSE
+					  )
+					ORDER BY m.created_at ASC
+					LIMIT $2
+				)
+			`, gameCode, excess)
 		}
+
 		for i := openWaitingCount; i < desiredOpen; i++ {
 			bot, ok := s.pickBotForGame(gameCode)
 			if !ok {
 				break
 			}
-			stakeIdx, _ := cryptoRoll(int64(len(microStakes)))
-			stake := decimal.RequireFromString(microStakes[stakeIdx])
+			stakeIdx, _ := cryptoRoll(int64(len(waitingStakes)))
+			stake := decimal.RequireFromString(waitingStakes[stakeIdx])
 			tc := 300
 			if gameCode == "chess" {
 				tcIdx, _ := cryptoRoll(int64(len(chessClocks)))
@@ -1069,16 +1390,14 @@ func (s *Scheduler) reconcileAmbientMatches(ctx context.Context) {
 			}
 		}
 
-		desiredLive := 1
-		if settings.AmbientLiveMatches >= 6 || (idx == 0 && settings.AmbientLiveMatches >= 4) {
-			desiredLive = 2
-		}
+		desiredLive := gp.live
 		for i := liveAmbientCount; i < desiredLive; i++ {
 			botA, botB, ok := s.pickBotPair(ctx, gameCode)
 			if !ok {
 				break
 			}
-			stake := decimal.RequireFromString("0.50")
+			stakeIdx, _ := cryptoRoll(int64(len(liveStakes)))
+			stake := decimal.RequireFromString(liveStakes[stakeIdx])
 			if _, err := s.matchManager.CreateHouseBotOnlyMatch(ctx, botA.UserID, botB.UserID, gameCode, stake, 300); err != nil {
 				s.logger.Warn("ambient_bot_match_failed", "game", gameCode, "error", err)
 				break
@@ -1112,24 +1431,55 @@ func (s *Scheduler) reconcilePokerTables(ctx context.Context) {
 	s.syncPokerSessionsFromLive()
 	tables := s.pokerManager.SnapshotTables()
 	now := time.Now().UTC()
+	plan := s.currentCircadianPlan(now, settings)
 
+	eligibleTables := make([]poker.TableSnapshot, 0, len(tables))
 	for _, tbl := range tables {
 		if !tbl.IsActive {
 			continue
 		}
-		canJoin, err := s.governor.CanBotJoinPoker(ctx, tbl.BigBlind)
-		if err != nil || !canJoin {
-			continue
+		if !tbl.IsFreeGame {
+			canJoin, err := s.governor.CanBotJoinPoker(ctx, tbl.BigBlind)
+			if err != nil || !canJoin {
+				continue
+			}
 		}
+		eligibleTables = append(eligibleTables, tbl)
+	}
+	targetTableCount := minInt(plan.pokerTables, len(eligibleTables))
+	remainingBudget := plan.pokerActiveSeats
 
-		desiredBots := 3
-		maxBots := tbl.MaxSeats - 1
-		if tbl.MaxSeats >= 9 {
-			desiredBots = 5
-			maxBots = tbl.MaxSeats - 2
+	for idx, tbl := range eligibleTables {
+		humanIDs := make([]int64, 0, tbl.HumanCount)
+		for _, seat := range tbl.Seats {
+			if seat.Occupied && !s.IsBot(seat.UserID) {
+				humanIDs = append(humanIDs, seat.UserID)
+			}
 		}
-		if desiredBots > maxBots {
-			desiredBots = maxBots
+		hasOnlySharkHuman := len(humanIDs) == 1 && s.isHumanSharkBlockedCached(ctx, humanIDs[0])
+
+		desiredBots := 0
+		if idx < targetTableCount && !hasOnlySharkHuman && remainingBudget > 0 {
+			maxBots := tbl.MaxSeats - 1
+			if tbl.MaxSeats >= 9 {
+				maxBots = tbl.MaxSeats - 2
+			}
+			tablesLeft := targetTableCount - idx
+			share := remainingBudget / tablesLeft
+			if share < 2 {
+				share = 2
+			}
+			if share > maxBots {
+				share = maxBots
+			}
+			if tbl.MaxSeats == 5 && share > 4 {
+				share = 4
+			}
+			if tbl.MaxSeats >= 9 && share > 6 {
+				share = 6
+			}
+			desiredBots = share
+			remainingBudget -= desiredBots
 		}
 
 		minStack := tbl.BigBlind.Mul(decimal.NewFromInt(30))
@@ -1155,7 +1505,8 @@ func (s *Scheduler) reconcilePokerTables(ctx context.Context) {
 			s.mu.Lock()
 			sess, hasSess := s.pokerSessions[seat.UserID]
 			s.mu.Unlock()
-			if hasSess && now.After(sess.leaveAt) && !seat.InHand {
+			shouldLeave := (hasOnlySharkHuman || (currentBots > desiredBots) || (hasSess && now.After(sess.leaveAt))) && !seat.InHand
+			if shouldLeave {
 				if err := s.pokerManager.LeaveHouseBot(ctx, tbl.TableID, seat.UserID); err == nil {
 					s.mu.Lock()
 					delete(s.pokerSessions, seat.UserID)
@@ -1172,7 +1523,7 @@ func (s *Scheduler) reconcilePokerTables(ctx context.Context) {
 			}
 		}
 
-		if currentBots < desiredBots && len(openSeats) > 0 {
+		if currentBots < desiredBots && len(openSeats) > 0 && !hasOnlySharkHuman {
 			toSeat := minInt(desiredBots-currentBots, len(openSeats))
 			for i := 0; i < toSeat; i++ {
 				bot, ok := s.pickBotForGame("poker")
@@ -1195,6 +1546,61 @@ func (s *Scheduler) reconcilePokerTables(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func (s *Scheduler) pickBotForGameNearELO(ctx context.Context, gameCode string, humanUserID int64) (BotRecord, bool) {
+	targetELO := 1200
+	if s.pool != nil && humanUserID > 0 {
+		_ = s.pool.QueryRow(ctx, `SELECT COALESCE(elo_rating, 1200) FROM users WHERE id = $1`, humanUserID).Scan(&targetELO)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	hour := int16(time.Now().In(tashkentZone).Hour())
+	preferred := make([]BotRecord, 0, len(s.botList))
+	fallback := make([]BotRecord, 0, len(s.botList))
+	for _, b := range s.botList {
+		if slices.Contains(b.PreferredGames, gameCode) {
+			if hour >= b.ActiveHourStart && hour <= b.ActiveHourEnd {
+				preferred = append(preferred, b)
+			} else {
+				fallback = append(fallback, b)
+			}
+		}
+	}
+	pool := preferred
+	if len(pool) == 0 {
+		pool = fallback
+	}
+	if len(pool) == 0 {
+		pool = s.botList
+	}
+	if len(pool) == 0 {
+		return BotRecord{}, false
+	}
+
+	sort.Slice(pool, func(i, j int) bool {
+		di := pool[i].EloRating - targetELO
+		if di < 0 {
+			di = -di
+		}
+		dj := pool[j].EloRating - targetELO
+		if dj < 0 {
+			dj = -dj
+		}
+		return di < dj
+	})
+	top := minInt(len(pool), 5)
+	idx, _ := cryptoRoll(int64(top))
+	return pool[idx], true
+}
+
+func maxInt(a int, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func (s *Scheduler) pickBotForGame(gameCode string) (BotRecord, bool) {
@@ -1342,14 +1748,14 @@ func fallback1v1MoveSafe(gameCode string, view any, logger *slog.Logger) (payloa
 	return fallback1v1Move(gameCode, view)
 }
 
-func choosePokerActionSafe(state poker.TableView, botUserID int64, mode SkillMode, aggression int16, logger *slog.Logger) (decision PokerDecision) {
+func choosePokerActionSafe(state poker.TableView, botUserID int64, mode SkillMode, aggression int16, headsUpVsShark bool, logger *slog.Logger) (decision PokerDecision) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error("bot_poker_ai_panic_recovered", "table_id", state.ID, "bot_id", botUserID, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 			decision = FallbackPokerAction(state, botUserID)
 		}
 	}()
-	return ChoosePokerAction(state, botUserID, mode, aggression)
+	return ChoosePokerActionForContext(state, botUserID, mode, aggression, headsUpVsShark)
 }
 
 func isEmptyJSONPayload(raw json.RawMessage) bool {

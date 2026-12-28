@@ -882,3 +882,21 @@ func TestPokerSameIPBlockedInProdAndAllowedInDev(t *testing.T) {
 		t.Fatalf("expected same IP allowed in dev, got %v", err)
 	}
 }
+
+func TestPokerRejectsBuyInBelowMinStake(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mgr := NewManager(nil, nil, ManagerConfig{AppEnv: config.EnvProd, NextHandDelay: time.Hour}, logger)
+	mgr.tables[1] = newTestRingTable(5, "0.02", "0.05", "0.05", "5.0", "5.00", "0.25")
+	defer mgr.Stop()
+
+	if _, err := mgr.Sit(context.Background(), 1, 10, 0, dec("0.05"), false); !errors.Is(err, ErrMinStake) {
+		t.Fatalf("expected ErrMinStake for poker buy-in 0.05, got %v", err)
+	}
+
+	h := NewHandler(mgr, logger)
+	rec := httptest.NewRecorder()
+	h.handleError(rec, "min_stake_poker_test", ErrMinStake)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "Minimal stavka 0.1 TON") {
+		t.Fatalf("expected 400 Minimal stavka 0.1 TON, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}

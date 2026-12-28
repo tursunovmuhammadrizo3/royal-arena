@@ -9,7 +9,7 @@ import {
   ChessState,
   GameCode,
   HeadsUpPokerState,
-  QuickMatchResponse,
+  RematchResponse,
   SkeletonComponent,
   ToastService,
   TranslatePipe,
@@ -18,9 +18,9 @@ import {
   WsService,
   WsStateMessage,
 } from '@shared';
-import { extractErrorMessage } from '../../core/errors';
+import { extractErrorCode, extractErrorMessage } from '../../core/errors';
 import { isSpectatorWsState } from '../../core/game-routes';
-import { calcDuelPayout, formatNanoTonExact, formatTon, parseNanoTon } from '../../core/money';
+import { calcDuelPayout, formatTon } from '../../core/money';
 import { GAME_COMMISSIONS_BPS, GAME_LABELS, SessionService } from '../../core/session.service';
 import { cleanHandle } from '../../core/social.utils';
 import { TelegramService } from '../../core/telegram.service';
@@ -32,7 +32,7 @@ import { RematchSheetComponent } from './components/rematch-sheet/rematch-sheet.
 import { PokerTableComponent } from './poker-table.component';
 
 const DEFAULT_TURN_SECONDS = 30;
-const REMATCH_COUNTDOWN_SECONDS = 10;
+const REMATCH_COUNTDOWN_SECONDS = 15;
 const QUICK_REACTIONS = ['Zo‘r!', 'Omad!', 'Tezroq', 'Voy!'] as const;
 
 @Component({
@@ -75,6 +75,7 @@ export class MatchComponent implements OnInit, OnDestroy {
   readonly finishedMessage = signal<WsFinishedMessage | null>(null);
   readonly moveError = signal<string>('');
   readonly cachedStakeRaw = signal<string>('0');
+  readonly cachedIsFree = signal<boolean>(false);
   readonly activeRngHash = signal<string>('');
 
   readonly menuOpen = signal<boolean>(false);
@@ -83,6 +84,8 @@ export class MatchComponent implements OnInit, OnDestroy {
   readonly rematchOpen = signal<boolean>(false);
   readonly rematchSeconds = signal<number>(REMATCH_COUNTDOWN_SECONDS);
   readonly rematchSubmitting = signal<boolean>(false);
+  readonly rematchOffered = signal<boolean>(false);
+  readonly incomingRematchFrom = signal<string>('');
   readonly reactionsOpen = signal<boolean>(false);
   readonly activeReaction = signal<string>('');
 
@@ -151,7 +154,14 @@ export class MatchComponent implements OnInit, OnDestroy {
     return '0';
   });
 
+  readonly isFreeMatch = computed(
+    () => this.cachedIsFree() || Boolean(this.finishedMessage()?.is_free_game),
+  );
+
   readonly netPotDisplay = computed(() => {
+    if (this.isFreeMatch()) {
+      return '0';
+    }
     const code = this.gameCode() ?? 'bura';
     const preview = calcDuelPayout(this.stakeRaw(), GAME_COMMISSIONS_BPS[code]);
     if (preview) {
@@ -197,6 +207,34 @@ export class MatchComponent implements OnInit, OnDestroy {
       if (msg && msg.match_id === this.matchId() && !this.finishedMessage()) {
         this.handleFinished(msg);
       }
+    });
+
+    effect(() => {
+      const offer = this.ws.lastRematchOffer();
+      if (!offer || offer.match_id !== this.matchId() || offer.from_user_id === this.myUserId()) {
+        return;
+      }
+      const handle = cleanHandle(offer.from_username);
+      const fromName = handle ? `@${handle}` : 'соперник';
+      this.incomingRematchFrom.set(fromName);
+      this.rematchOffered.set(false);
+      this.rematchOpen.set(true);
+      this.startRematchCountdown(offer.expires_at);
+      this.telegram.haptic('medium');
+      this.toast.info(`${fromName} предлагает реванш!`);
+      this.ws.lastRematchOffer.set(null);
+    });
+
+    effect(() => {
+      const expired = this.ws.lastRematchExpired();
+      if (!expired || expired.match_id !== this.matchId()) {
+        return;
+      }
+      this.rematchOffered.set(false);
+      this.incomingRematchFrom.set('');
+      this.stopRematchCountdown();
+      this.toast.info('Время предложения реванша истекло.');
+      this.ws.lastRematchExpired.set(null);
     });
 
     effect(() => {
@@ -315,50 +353,51 @@ export class MatchComponent implements OnInit, OnDestroy {
     }
   }
 
-  async requestRematch(doubleStake: boolean): Promise<void> {
-    const code = this.gameCode();
-    if (!code || this.rematchSubmitting()) {
+  async requestRematch(): Promise<void> {
+    const id = this.matchId();
+    if (!id || this.rematchSubmitting()) {
       return;
     }
-    const baseNano = parseNanoTon(this.stakeRaw());
-    if (baseNano === null || baseNano <= 0n) {
-      this.toast.error('Stavka aniqlanmadi. Lobbydan qayta boshlang.');
-      return;
-    }
-    const targetStake = formatNanoTonExact(doubleStake ? baseNano * 2n : baseNano);
     this.rematchSubmitting.set(true);
     try {
       const res = await firstValueFrom(
-        this.api.post<QuickMatchResponse>('/api/v1/matches/quick-match', {
-          game_code: code,
-          stake_amount: targetStake,
-        }),
+        this.api.post<RematchResponse>(`/api/v1/matches/${id}/rematch`, {}),
       );
-      this.telegram.haptic('success');
-      if (res.matched) {
+      if (res.status === 'started' && res.match_id) {
+        this.telegram.haptic('success');
         this.session.activeMatch.set({
           id: res.match_id,
           game_code: res.game_code,
           stake_amount: res.stake_amount,
-          status: res.status,
-          player_ids: res.player_ids,
-          current_turn: res.current_turn,
-          rng_seed_hash: res.rng_seed_hash,
-          created_at: res.created_at,
+          is_free_game: res.is_free_game,
+          time_control_sec: res.time_control_sec,
+          status: 'active',
+          player_ids: [this.myUserId(), res.opponent_id],
+          current_turn: 0,
+          created_at: new Date().toISOString(),
         });
         this.ws.clearMatchSignals();
-        await Promise.all([this.session.refreshWallet(), this.session.refreshActiveMatches()]);
+        this.ws.clearRematchSignals();
+        await Promise.all([
+          this.session.refreshWallet(),
+          this.session.refreshProfile(),
+          this.session.refreshActiveMatches(),
+        ]);
         await this.router.navigate(['/match', res.match_id]);
         return;
       }
-      this.toast.success('Raqib qidirilmoqda. Stol yaratildi!');
-      this.session.activeMatch.set(null);
-      this.ws.clearMatchSignals();
-      await Promise.all([this.session.refreshWallet(), this.session.refreshActiveMatches()]);
-      await this.router.navigate(['/lobby']);
+      this.telegram.haptic('medium');
+      this.rematchOffered.set(true);
+      this.incomingRematchFrom.set('');
+      this.startRematchCountdown(res.expires_at);
+      this.toast.success('Предложение реванша отправлено!');
     } catch (err) {
-      this.telegram.haptic('error');
-      this.toast.error(extractErrorMessage(err, 'Revanj boshlab bo‘lmadi.'));
+      if (extractErrorCode(err) === 'FREE_GAMES_LIMIT_REACHED') {
+        this.session.openFreeLimitSheet();
+      } else {
+        this.telegram.haptic('error');
+        this.toast.error(extractErrorMessage(err, 'Не удалось запросить реванш.'));
+      }
     } finally {
       this.rematchSubmitting.set(false);
     }
@@ -395,6 +434,9 @@ export class MatchComponent implements OnInit, OnDestroy {
     this.turnTotalSeconds.set(DEFAULT_TURN_SECONDS);
     this.secondsLeft.set(0);
     this.cachedStakeRaw.set('0');
+    this.cachedIsFree.set(false);
+    this.rematchOffered.set(false);
+    this.incomingRematchFrom.set('');
     this.activeRngHash.set('');
 
     this.telegram.enableClosingConfirmation(!this.spectateQuery());
@@ -404,6 +446,7 @@ export class MatchComponent implements OnInit, OnDestroy {
       this.gameCode.set(active.game_code);
       this.turnUserId.set(active.current_turn);
       this.cachedStakeRaw.set(active.stake_amount);
+      this.cachedIsFree.set(Boolean(active.is_free_game));
       if (active.rng_seed_hash) {
         this.activeRngHash.set(active.rng_seed_hash);
       }
@@ -413,6 +456,7 @@ export class MatchComponent implements OnInit, OnDestroy {
         this.gameCode.set(summary.game_code);
         this.turnUserId.set(summary.current_turn);
         this.cachedStakeRaw.set(summary.stake_amount);
+        this.cachedIsFree.set(Boolean(summary.is_free_game));
         if (summary.rng_seed_hash) {
           this.activeRngHash.set(summary.rng_seed_hash);
         }
@@ -451,6 +495,9 @@ export class MatchComponent implements OnInit, OnDestroy {
     if (this.cachedStakeRaw() === '0' && found.stake_amount) {
       this.cachedStakeRaw.set(found.stake_amount);
     }
+    if (found.is_free_game) {
+      this.cachedIsFree.set(true);
+    }
     if (!this.activeRngHash() && found.rng_seed_hash) {
       this.activeRngHash.set(found.rng_seed_hash);
     }
@@ -482,6 +529,9 @@ export class MatchComponent implements OnInit, OnDestroy {
     this.finishedMessage.set(msg);
     this.gameCode.set(msg.game_code);
     this.currentState.set(msg.state);
+    if (msg.is_free_game) {
+      this.cachedIsFree.set(true);
+    }
     if (msg.rng_seed_hash) {
       this.activeRngHash.set(msg.rng_seed_hash);
     }
@@ -499,7 +549,7 @@ export class MatchComponent implements OnInit, OnDestroy {
       } else {
         this.telegram.haptic('error');
       }
-      void this.session.refreshWallet();
+      void Promise.all([this.session.refreshWallet(), this.session.refreshProfile()]);
     }
   }
 
@@ -513,9 +563,16 @@ export class MatchComponent implements OnInit, OnDestroy {
     this.secondsLeft.set(diff);
   }
 
-  private startRematchCountdown(): void {
+  private startRematchCountdown(expiresAt?: string): void {
     this.stopRematchCountdown();
-    this.rematchSeconds.set(REMATCH_COUNTDOWN_SECONDS);
+    let initial = REMATCH_COUNTDOWN_SECONDS;
+    if (expiresAt) {
+      const parsed = Date.parse(expiresAt);
+      if (Number.isFinite(parsed)) {
+        initial = Math.max(1, Math.min(REMATCH_COUNTDOWN_SECONDS, Math.ceil((parsed - Date.now()) / 1000)));
+      }
+    }
+    this.rematchSeconds.set(initial);
     this.rematchTimer = setInterval(() => {
       const next = this.rematchSeconds() - 1;
       if (next <= 0) {

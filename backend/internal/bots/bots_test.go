@@ -66,13 +66,67 @@ func TestGivebackEligibilityAndZeroDeficit(t *testing.T) {
 		RecoveryDebt:          decimal.Zero,
 	}
 	baseHuman := HumanProfile{
-		UserID:          101,
-		NetProfitVsBots: decimal.RequireFromString("-2.0"),
+		UserID:                 101,
+		MatchesVsBots:          3,
+		ConsecutiveLossesVsBot: 2,
+		NetProfitVsBots:        decimal.RequireFromString("-2.0"),
 	}
 	exposure := decimal.RequireFromString("1.0")
 
 	if !isGivebackEligible(basePool, baseHuman, settings, exposure, now) {
 		t.Fatalf("expected giveback eligible on baseline valid state")
+	}
+
+	brandNew := HumanProfile{
+		UserID:                 102,
+		MatchesVsBots:          0,
+		ConsecutiveLossesVsBot: 0,
+		NetProfitVsBots:        decimal.Zero,
+	}
+	if isGivebackEligible(basePool, brandNew, settings, exposure, now) {
+		t.Fatalf("expected giveback strictly forbidden for brand-new user with 0 losses")
+	}
+
+	oneLoss := baseHuman
+	oneLoss.ConsecutiveLossesVsBot = 1
+	if isGivebackEligible(basePool, oneLoss, settings, exposure, now) {
+		t.Fatalf("expected giveback strictly forbidden with only 1 consecutive loss")
+	}
+
+	zeroProfit := baseHuman
+	zeroProfit.NetProfitVsBots = decimal.Zero
+	if isGivebackEligible(basePool, zeroProfit, settings, exposure, now) {
+		t.Fatalf("expected giveback strictly forbidden when net profit is 0")
+	}
+
+	sharkApex := HumanProfile{
+		UserID:                201,
+		ConsecutiveWinsVsApex: 2,
+		NetProfitVsBots:       decimal.RequireFromString("0.4"),
+	}
+	if !shouldSharkBlock(sharkApex, SkillApex, settings) {
+		t.Fatalf("expected anti-shark block after 2 consecutive apex wins")
+	}
+
+	sharkProfit := HumanProfile{
+		UserID:                202,
+		ConsecutiveWinsVsApex: 1,
+		NetProfitVsBots:       decimal.RequireFromString("1.0"),
+	}
+	if !shouldSharkBlock(sharkProfit, SkillApex, settings) {
+		t.Fatalf("expected anti-shark block when net profit reaches 1.0 TON")
+	}
+	if shouldSharkBlock(sharkProfit, SkillGiveback, settings) {
+		t.Fatalf("expected giveback match not to trigger profit shark block directly")
+	}
+
+	normalPlayer := HumanProfile{
+		UserID:                203,
+		ConsecutiveWinsVsApex: 1,
+		NetProfitVsBots:       decimal.RequireFromString("0.5"),
+	}
+	if shouldSharkBlock(normalPlayer, SkillApex, settings) {
+		t.Fatalf("did not expect anti-shark block for 1 apex win and 0.5 TON profit")
 	}
 
 	debtPool := basePool
@@ -569,4 +623,235 @@ func TestRecoverOrphanedStateAndWatchdogIntegration(t *testing.T) {
 	mm.Stop()
 	pm.Stop()
 	sched.Stop()
+}
+
+func TestChessIterativeDeepeningCapturesQueenAndOpeningBook(t *testing.T) {
+	hangingQueen := chess.PlayerView{
+		FEN:       "4k3/8/8/3q4/4Q3/8/8/4K3 w - - 0 1",
+		YourColor: "white",
+		MoveCount: 20,
+		LegalMoves: []string{
+			"e1f1", "e1d1", "e4d5", "e4a4",
+		},
+	}
+	raw, err := ChooseChessMoveWithBudget(hangingQueen, SkillApex, 400*time.Millisecond)
+	if err != nil {
+		t.Fatalf("ChooseChessMoveWithBudget failed: %v", err)
+	}
+	var mv map[string]string
+	if err := json.Unmarshal(raw, &mv); err != nil {
+		t.Fatalf("decode chess move: %v", err)
+	}
+	if mv["uci"] != "e4d5" {
+		t.Fatalf("expected chess AI to capture hanging queen e4d5, got %s", mv["uci"])
+	}
+
+	mateInOne := chess.PlayerView{
+		FEN:       "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1",
+		YourColor: "white",
+		MoveCount: 30,
+	}
+	rawMate, err := ChooseChessMoveWithBudget(mateInOne, SkillApex, 100*time.Millisecond)
+	if err != nil {
+		t.Fatalf("mate in 1 failed: %v", err)
+	}
+	var mateMv map[string]string
+	if err := json.Unmarshal(rawMate, &mateMv); err != nil {
+		t.Fatalf("decode mate move: %v", err)
+	}
+	if mateMv["uci"] != "a1a8" {
+		t.Fatalf("expected back-rank mate/check a1a8, got %s", mateMv["uci"])
+	}
+
+	opening := chess.PlayerView{
+		FEN:       "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+		YourColor: "white",
+		MoveCount: 0,
+	}
+	rawBook, err := ChooseChessMoveWithBudget(opening, SkillApex, 100*time.Millisecond)
+	if err != nil {
+		t.Fatalf("opening book failed: %v", err)
+	}
+	var bookMv map[string]string
+	if err := json.Unmarshal(rawBook, &bookMv); err != nil {
+		t.Fatalf("decode book move: %v", err)
+	}
+	switch bookMv["uci"] {
+	case "e2e4", "d2d4", "g1f3", "c2c4":
+	default:
+		t.Fatalf("expected book opening move, got %s", bookMv["uci"])
+	}
+}
+
+func TestBuraCardCountingAndTrumpDiscipline(t *testing.T) {
+	buraHand := bura.PlayerView{
+		Phase:          "attack",
+		TrumpSuit:      "H",
+		Hand:           []string{"6H", "9H", "KH"},
+		CanDeclareBura: true,
+		OwnPoints:      0,
+	}
+	raw, _ := ChooseBuraMove(buraHand, SkillApex)
+	if !strings.Contains(string(raw), "declare_bura") {
+		t.Fatalf("expected immediate declare_bura, got %s", string(raw))
+	}
+
+	winHand := bura.PlayerView{
+		Phase:     "attack",
+		TrumpSuit: "H",
+		Hand:      []string{"6C", "7D", "8S"},
+		OwnPoints: 31,
+	}
+	raw, _ = ChooseBuraMove(winHand, SkillApex)
+	if !strings.Contains(string(raw), "declare_win") {
+		t.Fatalf("expected immediate declare_win at 31 pts, got %s", string(raw))
+	}
+
+	pairTrumps := bura.PlayerView{
+		Phase:     "attack",
+		TrumpSuit: "H",
+		Hand:      []string{"10H", "JH", "6C"},
+		DeckCount: 12,
+	}
+	raw, _ = ChooseBuraMove(pairTrumps, SkillApex)
+	var atk struct {
+		Action string   `json:"action"`
+		Cards  []string `json:"cards"`
+	}
+	if err := json.Unmarshal(raw, &atk); err != nil || atk.Action != "attack" || len(atk.Cards) != 2 {
+		t.Fatalf("expected paired trump attack, got %s", string(raw))
+	}
+
+	defendZeroTrick := bura.PlayerView{
+		Phase:       "defend",
+		TrumpSuit:   "H",
+		Hand:        []string{"AH", "6C", "7D"},
+		AttackCards: []string{"6S"},
+		OwnPoints:   0,
+		DeckCount:   16,
+	}
+	raw, _ = ChooseBuraMove(defendZeroTrick, SkillApex)
+	var def struct {
+		Action string   `json:"action"`
+		Cards  []string `json:"cards"`
+		Take   bool     `json:"take"`
+	}
+	if err := json.Unmarshal(raw, &def); err != nil || def.Take || len(def.Cards) != 1 || def.Cards[0] != "6C" {
+		t.Fatalf("expected dumping 6C instead of wasting AH trump on 0-pt trick, got %s", string(raw))
+	}
+}
+
+func TestPokerTAGFoldsTrashAndWeakPairsFacingShove(t *testing.T) {
+	preflopTrash := poker.TableView{
+		ID:             1,
+		BigBlind:       "0.10",
+		CurrentBet:     "2.00",
+		MinRaise:       "1.90",
+		ToCall:         "1.90",
+		PotTotal:       "2.15",
+		CurrentTurn:    10,
+		HeroSeatIndex:  1,
+		DealerSeat:     0,
+		SmallBlindSeat: 0,
+		BigBlindSeat:   1,
+		CanCheck:       false,
+		CanRaise:       true,
+		Seats: []poker.SeatView{
+			{SeatIndex: 0, Occupied: true, InHand: true, UserID: 9, Stack: "0.00", StreetBet: "2.00"},
+			{SeatIndex: 1, Occupied: true, InHand: true, UserID: 10, Stack: "3.00", StreetBet: "0.10", HoleCards: []string{"7C", "2D"}},
+		},
+	}
+	if dec := ChoosePokerAction(preflopTrash, 10, SkillApex, 80); dec.Action != "fold" {
+		t.Fatalf("expected TAG poker bot to fold 72o facing shove, got %+v", dec)
+	}
+
+	weakPairShove := poker.TableView{
+		ID:             1,
+		BigBlind:       "0.10",
+		CurrentBet:     "3.00",
+		MinRaise:       "2.50",
+		ToCall:         "3.00",
+		PotTotal:       "4.00",
+		CurrentTurn:    10,
+		HeroSeatIndex:  0,
+		CanCheck:       false,
+		CanRaise:       true,
+		Community:      []string{"AS", "KC", "8D", "3H"},
+		Seats: []poker.SeatView{
+			{SeatIndex: 0, Occupied: true, InHand: true, UserID: 10, Stack: "4.00", StreetBet: "0.00", HoleCards: []string{"8C", "4S"}},
+			{SeatIndex: 1, Occupied: true, InHand: true, UserID: 20, Stack: "0.00", StreetBet: "3.00"},
+		},
+	}
+	if dec := ChoosePokerAction(weakPairShove, 10, SkillApex, 80); dec.Action != "fold" {
+		t.Fatalf("expected TAG poker bot to fold weak middle pair facing shove, got %+v", dec)
+	}
+
+	gutshotShove := weakPairShove
+	gutshotShove.Community = []string{"AS", "KC", "QD", "2H"}
+	gutshotShove.Seats = []poker.SeatView{
+		{SeatIndex: 0, Occupied: true, InHand: true, UserID: 10, Stack: "4.00", StreetBet: "0.00", HoleCards: []string{"JD", "7S"}},
+		{SeatIndex: 1, Occupied: true, InHand: true, UserID: 20, Stack: "0.00", StreetBet: "3.00"},
+	}
+	if dec := ChoosePokerAction(gutshotShove, 10, SkillApex, 80); dec.Action != "fold" {
+		t.Fatalf("expected TAG poker bot to fold gutshot facing shove, got %+v", dec)
+	}
+
+	monster := weakPairShove
+	monster.Community = []string{"AS", "KS", "8S", "3S"}
+	monster.Seats = []poker.SeatView{
+		{SeatIndex: 0, Occupied: true, InHand: true, UserID: 10, Stack: "4.00", StreetBet: "0.00", HoleCards: []string{"QS", "JS"}},
+		{SeatIndex: 1, Occupied: true, InHand: true, UserID: 20, Stack: "1.00", StreetBet: "3.00"},
+	}
+	monster.CanRaise = true
+	monster.MinRaiseTotal = "5.50"
+	monster.MaxRaiseTotal = "4.00"
+	if dec := ChoosePokerAction(monster, 10, SkillApex, 70); dec.Action == "fold" {
+		t.Fatalf("expected monster flush not to fold, got %+v", dec)
+	}
+}
+
+func TestHumanMatchmakingWaitWindowAndCircadianPlan(t *testing.T) {
+	rollZero := func(int64) (int64, error) { return 0, nil }
+	rollMax := func(n int64) (int64, error) { return n - 1, nil }
+
+	if got := computeHumanWaitDelayMs(8, 18, rollZero); got != 8000 {
+		t.Fatalf("expected min wait 8000ms, got %d", got)
+	}
+	if got := computeHumanWaitDelayMs(8, 18, rollMax); got != 18000 {
+		t.Fatalf("expected max wait 18000ms, got %d", got)
+	}
+	if got := computeHumanWaitDelayMs(15, 10, rollZero); got != 15000 {
+		t.Fatalf("expected clamped wait 15000ms when max<min, got %d", got)
+	}
+
+	for _, hour := range []int{3, 10, 15, 21} {
+		sampleTime := time.Date(2026, 12, 28, hour, 30, 0, 0, tashkentZone)
+		for _, roll := range []func(int64) (int64, error){rollZero, rollMax, cryptoRoll} {
+			plan := computeCircadianPlan(sampleTime, 12, 46, roll)
+			if plan.targetOnlineBots < 12 || plan.targetOnlineBots > 48 {
+				t.Fatalf("hour %d online bots out of bounds: %d", hour, plan.targetOnlineBots)
+			}
+			if plan.pokerTables < 2 || plan.pokerTables > 4 {
+				t.Fatalf("hour %d poker tables out of bounds: %d", hour, plan.pokerTables)
+			}
+			if plan.pokerActiveSeats < 5 || plan.pokerActiveSeats > 18 {
+				t.Fatalf("hour %d poker seats out of bounds: %d", hour, plan.pokerActiveSeats)
+			}
+			c := plan.games["chess"].waiting + plan.games["chess"].live
+			b := plan.games["bura"].waiting + plan.games["bura"].live
+			k := plan.games["checkers"].waiting + plan.games["checkers"].live
+			if c < 1 || c > 5 || b < 1 || b > 4 || k < 1 || k > 4 {
+				t.Fatalf("hour %d game table counts out of bounds: chess=%d bura=%d checkers=%d", hour, c, b, k)
+			}
+			if c == b && b == k {
+				t.Fatalf("hour %d produced identical table counts across all 3 games: %d", hour, c)
+			}
+		}
+	}
+
+	night := computeCircadianPlan(time.Date(2026, 12, 28, 4, 0, 0, 0, tashkentZone), 12, 46, cryptoRoll)
+	peak := computeCircadianPlan(time.Date(2026, 12, 28, 21, 0, 0, 0, tashkentZone), 12, 46, cryptoRoll)
+	if peak.targetOnlineBots <= night.targetOnlineBots {
+		t.Fatalf("expected evening peak online bots (%d) > deep night (%d)", peak.targetOnlineBots, night.targetOnlineBots)
+	}
 }

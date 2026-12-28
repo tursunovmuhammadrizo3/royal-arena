@@ -15,6 +15,18 @@ interface TelegramHapticFeedback {
   notificationOccurred?(type: 'error' | 'success' | 'warning'): void;
 }
 
+export interface TelegramStoryWidgetLink {
+  url: string;
+  name?: string;
+}
+
+export interface TelegramShareStoryParams {
+  text?: string;
+  widget_link?: TelegramStoryWidgetLink;
+}
+
+export type TelegramInlineChatType = 'users' | 'bots' | 'groups' | 'channels';
+
 export interface TelegramWebApp {
   initData: string;
   initDataUnsafe?: {
@@ -30,6 +42,8 @@ export interface TelegramWebApp {
   disableClosingConfirmation?(): void;
   openTelegramLink?(url: string): void;
   openLink?(url: string): void;
+  shareToStory?(mediaUrl: string, params?: TelegramShareStoryParams): void;
+  switchInlineQuery?(query: string, chooseChatTypes?: TelegramInlineChatType[]): void;
 }
 
 declare global {
@@ -136,6 +150,43 @@ export class TelegramService {
     this.openTelegramLink(shareUrl);
   }
 
+  shareToStory(
+    mediaUrl: string,
+    botLink: string,
+    text = 'Победил в Duel Club! Присоединяйся 👇',
+    widgetName = 'Играть в Duel Club',
+  ): void {
+    const resolvedMediaUrl = this.resolveAbsoluteUrl(mediaUrl);
+    const app = this.webApp;
+    if (resolvedMediaUrl && typeof app?.shareToStory === 'function') {
+      try {
+        app.shareToStory(resolvedMediaUrl, {
+          text,
+          widget_link: { url: botLink, name: widgetName },
+        });
+        return;
+      } catch {
+        this.shareLink(botLink, 'Победил в Duel Club! Сыграем?');
+        return;
+      }
+    }
+    this.shareLink(botLink, 'Победил в Duel Club! Сыграем?');
+  }
+
+  inviteFriendInline(queryText: string, fallbackUrl: string, fallbackText: string): void {
+    const app = this.webApp;
+    if (typeof app?.switchInlineQuery === 'function') {
+      try {
+        app.switchInlineQuery(queryText, ['users', 'groups', 'channels']);
+        return;
+      } catch {
+        this.shareLink(fallbackUrl, fallbackText);
+        return;
+      }
+    }
+    this.shareLink(fallbackUrl, fallbackText);
+  }
+
   openTelegramLink(url: string): void {
     const app = this.webApp;
     if (app?.openTelegramLink) {
@@ -149,6 +200,20 @@ export class TelegramService {
     if (typeof window !== 'undefined') {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
+  }
+
+  private resolveAbsoluteUrl(rawUrl: string): string {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      return '';
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    if (typeof window !== 'undefined' && trimmed.startsWith('/')) {
+      return `${window.location.origin}${trimmed}`;
+    }
+    return trimmed;
   }
 
   parseJoinCode(rawParam?: string): string | null {

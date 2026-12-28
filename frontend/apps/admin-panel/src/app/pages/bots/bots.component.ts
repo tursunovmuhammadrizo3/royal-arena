@@ -14,12 +14,13 @@ import {
   TonPipe,
   UnblockSharkResponse,
 } from '@shared';
-import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../core/format';
+import { compareDecimals, extractErrorMessage, formatInteger, isGreaterThanZero, isValidDecimalInput } from '../../core/format';
+import { AdminResetCardComponent } from '../../shared/admin-reset-card.component';
 
 @Component({
   selector: 'app-bots',
   standalone: true,
-  imports: [DatePipe, FormsModule, TonPipe],
+  imports: [DatePipe, FormsModule, TonPipe, AdminResetCardComponent],
   template: `
     <section class="admin-page">
       <div class="admin-page-head">
@@ -320,6 +321,109 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
                 class="admin-input w-full num"
               />
             </div>
+
+            <div>
+              <label class="admin-label" for="cfgMinOnlineNight">Tun onlayn min (0–100)</label>
+              <input
+                id="cfgMinOnlineNight"
+                name="cfgMinOnlineNight"
+                type="number"
+                step="1"
+                min="0"
+                max="100"
+                required
+                [(ngModel)]="form.bots_min_online_night"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgMaxOnlinePeak">Pik onlayn max (0–100)</label>
+              <input
+                id="cfgMaxOnlinePeak"
+                name="cfgMaxOnlinePeak"
+                type="number"
+                step="1"
+                min="0"
+                max="100"
+                required
+                [(ngModel)]="form.bots_max_online_peak"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgSharkWins">Anti-Shark max Apex g‘alaba</label>
+              <input
+                id="cfgSharkWins"
+                name="cfgSharkWins"
+                type="number"
+                step="1"
+                min="1"
+                max="100"
+                required
+                [(ngModel)]="form.bots_shark_max_apex_wins"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgSharkProfit">Anti-Shark max sof foyda (TON)</label>
+              <input
+                id="cfgSharkProfit"
+                name="cfgSharkProfit"
+                type="number"
+                step="0.1"
+                min="0"
+                required
+                [(ngModel)]="form.bots_shark_max_net_profit"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgMinStake">Minimal stavka (TON)</label>
+              <input
+                id="cfgMinStake"
+                name="cfgMinStake"
+                type="number"
+                step="0.05"
+                min="0.1"
+                required
+                [(ngModel)]="form.min_stake_ton"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgWaitMinSec">Odam kutish min (soniya)</label>
+              <input
+                id="cfgWaitMinSec"
+                name="cfgWaitMinSec"
+                type="number"
+                step="1"
+                min="0"
+                max="300"
+                required
+                [(ngModel)]="form.human_matchmaking_wait_min_sec"
+                class="admin-input w-full num"
+              />
+            </div>
+
+            <div>
+              <label class="admin-label" for="cfgWaitMaxSec">Odam kutish max (soniya)</label>
+              <input
+                id="cfgWaitMaxSec"
+                name="cfgWaitMaxSec"
+                type="number"
+                step="1"
+                min="0"
+                max="300"
+                required
+                [(ngModel)]="form.human_matchmaking_wait_max_sec"
+                class="admin-input w-full num"
+              />
+            </div>
           </div>
         </form>
 
@@ -385,7 +489,7 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
         <div class="admin-panel overflow-hidden">
           <div class="border-b border-[var(--border-subtle)] px-5 py-4">
             <h3 class="text-base font-semibold text-[var(--text-primary)]">So‘nggi Odam vs Bot moliyaviy jurnali</h3>
-            <p class="text-xs text-[var(--text-muted)]">Oxirgi 50 ta hisob-kitob operatsiyasi</p>
+            <p class="text-xs text-[var(--text-muted)]">Oxirgi 50 ta haqiqiy hisob-kitob operatsiyasi (bot va sinov akkauntlarsiz)</p>
           </div>
           <div class="admin-table-wrap">
             <table class="admin-table">
@@ -444,6 +548,8 @@ import { extractErrorMessage, formatInteger, isGreaterThanZero } from '../../cor
             </table>
           </div>
         </div>
+
+        <app-admin-reset-card (resetCompleted)="onSystemReset()" />
       }
 
       @if (activeTab() === 'list') {
@@ -585,6 +691,8 @@ export class BotsComponent implements OnInit, OnDestroy {
   form: BotConfigPayload = {
     bots_enabled: true,
     bots_target_online: 18,
+    bots_min_online_night: 12,
+    bots_max_online_peak: 46,
     bots_giveback_share_pct: '80.00',
     bots_max_single_giveback_share_pct: '25.00',
     bots_max_giveback_per_user_24h: 2,
@@ -592,6 +700,11 @@ export class BotsComponent implements OnInit, OnDestroy {
     bots_max_1v1_stake: '5.00',
     bots_max_poker_bb: '0.20',
     bots_ambient_live_matches: 3,
+    bots_shark_max_apex_wins: 2,
+    bots_shark_max_net_profit: '1.00',
+    min_stake_ton: '0.10',
+    human_matchmaking_wait_min_sec: 8,
+    human_matchmaking_wait_max_sec: 18,
   };
 
   ngOnInit(): void {
@@ -791,12 +904,37 @@ export class BotsComponent implements OnInit, OnDestroy {
   }
 
   async saveConfig(): Promise<void> {
-    this.savingConfig.set(true);
     this.error.set('');
+    const minStakeStr = String(this.form.min_stake_ton ?? '').trim();
+    if (!isValidDecimalInput(minStakeStr, { positive: true })) {
+      this.error.set('Minimal stavka musbat son bo‘lishi kerak.');
+      return;
+    }
+    const minStakeCmp = compareDecimals(minStakeStr, '0.1');
+    if (minStakeCmp === null || minStakeCmp < 0) {
+      this.error.set('Minimal stavka 0.1 TON.');
+      return;
+    }
+    const nightMin = Number(this.form.bots_min_online_night);
+    const peakMax = Number(this.form.bots_max_online_peak);
+    if (!Number.isInteger(nightMin) || !Number.isInteger(peakMax) || nightMin < 0 || peakMax > 100 || peakMax < nightMin) {
+      this.error.set('Onlayn botlar oralig‘i noto‘g‘ri (0–100, pik >= tun bo‘lishi kerak).');
+      return;
+    }
+    const waitMin = Number(this.form.human_matchmaking_wait_min_sec);
+    const waitMax = Number(this.form.human_matchmaking_wait_max_sec);
+    if (!Number.isInteger(waitMin) || !Number.isInteger(waitMax) || waitMin < 0 || waitMax > 300 || waitMax < waitMin) {
+      this.error.set('Odam kutish oralig‘i noto‘g‘ri (0–300, max >= min bo‘lishi kerak).');
+      return;
+    }
+
+    this.savingConfig.set(true);
     try {
       const updated = await firstValueFrom(
         this.api.patch<BotConfigPayload>('/api/admin/bots/config', {
           bots_target_online: Number(this.form.bots_target_online),
+          bots_min_online_night: nightMin,
+          bots_max_online_peak: peakMax,
           bots_giveback_share_pct: String(this.form.bots_giveback_share_pct),
           bots_max_single_giveback_share_pct: String(this.form.bots_max_single_giveback_share_pct),
           bots_max_giveback_per_user_24h: Number(this.form.bots_max_giveback_per_user_24h),
@@ -804,6 +942,11 @@ export class BotsComponent implements OnInit, OnDestroy {
           bots_max_1v1_stake: String(this.form.bots_max_1v1_stake),
           bots_max_poker_bb: String(this.form.bots_max_poker_bb),
           bots_ambient_live_matches: Number(this.form.bots_ambient_live_matches),
+          bots_shark_max_apex_wins: Number(this.form.bots_shark_max_apex_wins),
+          bots_shark_max_net_profit: String(this.form.bots_shark_max_net_profit),
+          min_stake_ton: minStakeStr,
+          human_matchmaking_wait_min_sec: waitMin,
+          human_matchmaking_wait_max_sec: waitMax,
         }),
       );
       this.form = { ...updated };
@@ -814,6 +957,12 @@ export class BotsComponent implements OnInit, OnDestroy {
     } finally {
       this.savingConfig.set(false);
     }
+  }
+
+  onSystemReset(): void {
+    this.botList.set([]);
+    this.botOffset.set(0);
+    void this.loadStats();
   }
 
   async unblockShark(userId: number): Promise<void> {

@@ -74,6 +74,9 @@ export class SessionService {
   readonly activeMatch = signal<MatchInfo | null>(null);
   readonly activeMatches = signal<ActiveMatchSummary[]>([]);
   readonly activePokerTable = signal<{ id: number; name: string } | null>(null);
+  readonly onboardingDismissed = signal<boolean>(this.readOnboardedFlag());
+  readonly onboardingSubmitting = signal<boolean>(false);
+  readonly freeLimitSheetOpen = signal<boolean>(false);
 
   readonly needsTermsConsent = computed(() => {
     const profile = this.user();
@@ -81,6 +84,45 @@ export class SessionService {
       return false;
     }
     return !profile.accepted_terms_at;
+  });
+
+  readonly needsOnboarding = computed(() => {
+    const profile = this.user();
+    if (this.authState() !== 'authenticated' || this.needsTermsConsent() || !profile) {
+      return false;
+    }
+    return !profile.onboarding_completed && !this.onboardingDismissed();
+  });
+
+  readonly freeGamesUsedToday = computed(() => Math.max(0, this.user()?.free_games_used_today ?? 0));
+
+  readonly freeGamesRemaining = computed(() => {
+    const profile = this.user();
+    if (!profile) {
+      return 3;
+    }
+    return Math.max(0, profile.free_games_remaining ?? 0);
+  });
+
+  readonly freeDailyGamesLimit = computed(() => {
+    const profile = this.user();
+    if (!profile || (profile.free_games_used_today === undefined && profile.free_games_remaining === undefined)) {
+      return 3;
+    }
+    return Math.max(0, (profile.free_games_used_today ?? 0) + (profile.free_games_remaining ?? 0));
+  });
+
+  readonly freerollTickets = computed(() => Math.max(0, this.user()?.freeroll_tickets ?? 0));
+
+  readonly botReferralLink = computed(() => {
+    const serverLink = this.user()?.referral_link?.trim();
+    if (serverLink) {
+      return serverLink;
+    }
+    const code = this.user()?.public_code?.trim();
+    return code
+      ? `https://t.me/${environment.botUsername}?startapp=ref_${code}`
+      : `https://t.me/${environment.botUsername}`;
   });
 
   readonly balanceText = computed(() => this.wallet()?.balance ?? this.user()?.balance ?? '0.000000000');
@@ -199,6 +241,7 @@ export class SessionService {
     this.ws.disconnect();
     this.ws.clearMatchSignals();
     this.ws.clearPokerSignals();
+    this.ws.clearRematchSignals();
     this.api.clearToken();
     this.handledJoinCode = null;
     this.pendingStartParam = undefined;
@@ -207,8 +250,52 @@ export class SessionService {
     this.activeMatch.set(null);
     this.activeMatches.set([]);
     this.activePokerTable.set(null);
+    this.freeLimitSheetOpen.set(false);
+    this.onboardingDismissed.set(this.readOnboardedFlag());
     this.authError.set('');
     this.authState.set(environment.isDev ? 'dev_login' : 'error');
+  }
+
+  async completeOnboarding(): Promise<void> {
+    if (this.onboardingSubmitting()) {
+      return;
+    }
+    this.onboardingSubmitting.set(true);
+    this.telegram.haptic('light');
+    try {
+      const updated = await firstValueFrom(
+        this.api.post<PlayerProfile>('/api/v1/profile/onboarding-complete', {}),
+      );
+      this.user.set(updated);
+    } catch {
+      const current = this.user();
+      if (current) {
+        this.user.set({ ...current, onboarding_completed: true });
+      }
+    } finally {
+      this.writeOnboardedFlag();
+      this.onboardingDismissed.set(true);
+      this.onboardingSubmitting.set(false);
+      await this.router.navigate(['/lobby']);
+    }
+  }
+
+  openFreeLimitSheet(): void {
+    this.telegram.haptic('error');
+    this.freeLimitSheetOpen.set(true);
+  }
+
+  closeFreeLimitSheet(): void {
+    this.freeLimitSheetOpen.set(false);
+  }
+
+  async refreshProfile(): Promise<void> {
+    try {
+      const profile = await firstValueFrom(this.api.get<PlayerProfile>('/api/v1/profile'));
+      this.user.set(profile);
+    } catch {
+      return;
+    }
   }
 
   async acceptTerms(version = '1.0'): Promise<boolean> {
@@ -322,6 +409,7 @@ export class SessionService {
   private async completeLogin(response: TelegramAuthResponse): Promise<void> {
     this.api.setToken(response.token);
     this.user.set(response.user);
+    this.onboardingDismissed.set(Boolean(response.user.onboarding_completed) || this.readOnboardedFlag());
     this.syncPreferencesFromUser(response.user);
     this.ws.connect(response.token);
     await Promise.all([this.refreshWallet(), this.refreshActiveMatches()]);
@@ -337,6 +425,7 @@ export class SessionService {
     try {
       const profile = await firstValueFrom(this.api.get<PlayerProfile>('/api/v1/auth/me'));
       this.user.set(profile);
+      this.onboardingDismissed.set(Boolean(profile.onboarding_completed) || this.readOnboardedFlag());
       this.syncPreferencesFromUser(profile);
       this.ws.connect(token);
       await Promise.all([this.refreshWallet(), this.refreshActiveMatches()]);
@@ -350,6 +439,28 @@ export class SessionService {
     } catch {
       this.api.clearToken();
       return false;
+    }
+  }
+
+  private readOnboardedFlag(): boolean {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    try {
+      return window.localStorage.getItem('dc_onboarded') === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private writeOnboardedFlag(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      window.localStorage.setItem('dc_onboarded', '1');
+    } catch {
+      return;
     }
   }
 

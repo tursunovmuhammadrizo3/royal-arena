@@ -6,6 +6,10 @@ export interface DashboardStats {
   total_withdrawals: string;
   total_commission_revenue: string;
   platform_commission: string;
+  locked_house_profit?: string;
+  available_giveback_pool?: string;
+  reserved_giveback_pool?: string;
+  recovery_debt?: string;
   active_matches: number;
   active_poker_players: number;
   pending_manual_withdrawals: number;
@@ -92,6 +96,7 @@ export interface AdminUserRow {
   username: string;
   role: string;
   is_blocked: boolean;
+  is_test: boolean;
   referrer_id?: number;
   telegram_id?: string;
   email?: string;
@@ -117,10 +122,30 @@ export interface BlockUserResponse {
   is_blocked: boolean;
 }
 
+export interface SetUserTestFlagRequest {
+  is_test: boolean;
+}
+
+export interface SetUserTestFlagResponse {
+  id: number;
+  is_test: boolean;
+}
+
+export interface ResetSystemDataRequest {
+  confirm: string;
+  reset_real_balances: boolean;
+}
+
+export interface ResetSystemDataResponse {
+  reset: boolean;
+  reset_real_balances: boolean;
+}
+
 export interface WithdrawalRow {
   id: number;
   user_id: number;
   username: string;
+  is_test?: boolean;
   direction: string;
   tx_hash?: string;
   wallet_address: string;
@@ -200,6 +225,8 @@ export interface SharkBlockedUser {
 export interface BotConfigPayload {
   bots_enabled: boolean;
   bots_target_online: number;
+  bots_min_online_night: number;
+  bots_max_online_peak: number;
   bots_giveback_share_pct: string;
   bots_max_single_giveback_share_pct: string;
   bots_max_giveback_per_user_24h: number;
@@ -207,11 +234,18 @@ export interface BotConfigPayload {
   bots_max_1v1_stake: string;
   bots_max_poker_bb: string;
   bots_ambient_live_matches: number;
+  bots_shark_max_apex_wins: number;
+  bots_shark_max_net_profit: string;
+  min_stake_ton: string;
+  human_matchmaking_wait_min_sec: number;
+  human_matchmaking_wait_max_sec: number;
 }
 
 export interface BotConfigUpdateRequest {
   bots_enabled?: boolean;
   bots_target_online?: number;
+  bots_min_online_night?: number;
+  bots_max_online_peak?: number;
   bots_giveback_share_pct?: string;
   bots_max_single_giveback_share_pct?: string;
   bots_max_giveback_per_user_24h?: number;
@@ -219,6 +253,11 @@ export interface BotConfigUpdateRequest {
   bots_max_1v1_stake?: string;
   bots_max_poker_bb?: string;
   bots_ambient_live_matches?: number;
+  bots_shark_max_apex_wins?: number;
+  bots_shark_max_net_profit?: string;
+  min_stake_ton?: string;
+  human_matchmaking_wait_min_sec?: number;
+  human_matchmaking_wait_max_sec?: number;
 }
 
 export interface BotStatsResponse {

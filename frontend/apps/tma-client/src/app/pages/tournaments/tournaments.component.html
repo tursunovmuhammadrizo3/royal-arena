@@ -4,6 +4,16 @@
     <p class="m-0 mt-0.5 text-xs muted-copy">{{ 'tournaments.subtitle' | t }}</p>
   </div>
 
+  <article class="card ticket-strip">
+    <div class="ticket-strip-copy">
+      <span class="ticket-strip-title num">🎟 Билеты на фриролл: {{ session.freerollTickets() }}</span>
+      <span class="ticket-strip-sub">Участвуйте в еженедельных бесплатных турнирах</span>
+    </div>
+    <a routerLink="/referral" class="btn btn-primary btn-sm ticket-strip-btn">
+      Пригласить друга (+1 билет)
+    </a>
+  </article>
+
   <div class="segmented-bar" role="tablist">
     @for (tab of statusTabs; track tab.id) {
       <button
@@ -86,7 +96,11 @@
           <div class="grid grid-cols-3 gap-2">
             <div class="metric-box">
               <span class="metric-label">{{ 'tournaments.entry' | t }}</span>
-              <span class="metric-value num">{{ item.entry_fee | ton }} TON</span>
+              @if (isFreeroll(item)) {
+                <span class="metric-value text-emerald num">🎟 1 билет</span>
+              } @else {
+                <span class="metric-value num">{{ item.entry_fee | ton }} TON</span>
+              }
             </div>
             <div class="metric-box metric-box-prize">
               <span class="metric-label">{{ 'tournaments.prize_pool' | t }}</span>
@@ -122,7 +136,7 @@
               <button
                 type="button"
                 class="btn btn-primary w-full"
-                [disabled]="joiningId() === item.id || item.player_count >= item.max_players || isExpired(item)"
+                [disabled]="joiningId() === item.id || item.player_count >= item.max_players || isExpired(item) || (isFreeroll(item) && session.freerollTickets() < 1)"
                 (click)="joinTournament(item)"
               >
                 {{ joinButtonLabel(item) }}
@@ -347,10 +361,10 @@
           <button
             type="button"
             class="btn btn-primary w-full"
-            [disabled]="joiningId() === footerItem.id || footerItem.player_count >= footerItem.max_players || isExpired(footerItem)"
+            [disabled]="joiningId() === footerItem.id || footerItem.player_count >= footerItem.max_players || isExpired(footerItem) || (isFreeroll(footerItem) && session.freerollTickets() < 1)"
             (click)="joinTournament(footerItem)"
           >
-            {{ joinButtonLabel(footerItem) }} · {{ footerItem.entry_fee | ton }} TON
+            {{ joinButtonLabel(footerItem) }} · {{ isFreeroll(footerItem) ? '🎟 1 билет' : ((footerItem.entry_fee | ton) + ' TON') }}
           </button>
         }
         @if (canShowDevFill(footerItem)) {

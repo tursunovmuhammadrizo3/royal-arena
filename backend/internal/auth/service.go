@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"pvp-platform/backend/internal/config"
+	"pvp-platform/backend/internal/db"
 )
 
 const (
@@ -77,6 +78,10 @@ type PlayerProfile struct {
 	AcceptedTermsVersion string     `json:"accepted_terms_version"`
 	PreferredLang        string     `json:"preferred_lang"`
 	PreferredTheme       string     `json:"preferred_theme"`
+	OnboardingCompleted  bool       `json:"onboarding_completed"`
+	FreeGamesUsedToday   int        `json:"free_games_used_today"`
+	FreeGamesRemaining   int        `json:"free_games_remaining"`
+	FreerollTickets      int        `json:"freeroll_tickets"`
 }
 
 type TelegramAuthResult struct {
@@ -181,6 +186,7 @@ func (s *Service) loginOrCreateTelegramUser(ctx context.Context, payload telegra
 	}
 
 	userRow.profile.ReferralLink = BuildReferralLink(s.cfg.TelegramBotUsername, userRow.profile.PublicCode)
+	userRow.profile.FreeGamesRemaining = computeFreeGamesRemaining(db.GetFreeDailyGamesLimit(ctx, s.pool), userRow.profile.FreeGamesUsedToday)
 
 	token, err := signToken(s.cfg.JWTSecret, userRow.profile.ID, userRow.role, tokenTypePlayer, s.cfg.JWTTTL, now)
 	if err != nil {
@@ -269,6 +275,9 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 		SELECT u.id, u.public_code, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.is_blocked,
 		       u.accepted_terms_at, COALESCE(u.accepted_terms_version, ''),
 		       COALESCE(NULLIF(u.preferred_lang, ''), 'ru'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
+		       u.onboarding_completed,
+		       CASE WHEN u.free_games_reset_date < CURRENT_DATE THEN 0 ELSE u.free_games_used_today END,
+		       u.freeroll_tickets,
 		       w.balance::text, w.locked_balance::text, w.wager_remaining::text
 		FROM users u
 		JOIN wallets w ON w.user_id = u.id
@@ -284,6 +293,9 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 		&profile.AcceptedTermsVersion,
 		&profile.PreferredLang,
 		&profile.PreferredTheme,
+		&profile.OnboardingCompleted,
+		&profile.FreeGamesUsedToday,
+		&profile.FreerollTickets,
 		&balStr,
 		&lockedStr,
 		&wagerStr,
@@ -302,7 +314,23 @@ func (s *Service) GetPlayerProfile(ctx context.Context, userID int64) (PlayerPro
 		return PlayerProfile{}, err
 	}
 	profile.ReferralLink = BuildReferralLink(s.cfg.TelegramBotUsername, profile.PublicCode)
+	profile.FreeGamesRemaining = computeFreeGamesRemaining(db.GetFreeDailyGamesLimit(ctx, s.pool), profile.FreeGamesUsedToday)
 	return profile, nil
+}
+
+func (s *Service) CompleteOnboarding(ctx context.Context, userID int64) (PlayerProfile, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE users
+		SET onboarding_completed = TRUE
+		WHERE id = $1
+	`, userID)
+	if err != nil {
+		return PlayerProfile{}, fmt.Errorf("complete onboarding: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return PlayerProfile{}, errUserNotFound
+	}
+	return s.GetPlayerProfile(ctx, userID)
 }
 
 func (s *Service) AcceptTerms(ctx context.Context, userID int64, rawVersion string) (PlayerProfile, error) {
@@ -391,6 +419,9 @@ func findTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string) (teleg
 		SELECT u.id, u.public_code, COALESCE(u.username, ''), COALESCE(u.display_name, ''), u.elo_rating, u.role, u.is_blocked,
 		       u.accepted_terms_at, COALESCE(u.accepted_terms_version, ''),
 		       COALESCE(NULLIF(u.preferred_lang, ''), 'ru'), COALESCE(NULLIF(u.preferred_theme, ''), 'royal_stake'),
+		       u.onboarding_completed,
+		       CASE WHEN u.free_games_reset_date < CURRENT_DATE THEN 0 ELSE u.free_games_used_today END,
+		       u.freeroll_tickets,
 		       w.balance::text, w.locked_balance::text, w.wager_remaining::text
 		FROM user_identities ui
 		JOIN users u ON u.id = ui.user_id
@@ -408,6 +439,9 @@ func findTelegramUser(ctx context.Context, tx pgx.Tx, providerUID string) (teleg
 		&row.profile.AcceptedTermsVersion,
 		&row.profile.PreferredLang,
 		&row.profile.PreferredTheme,
+		&row.profile.OnboardingCompleted,
+		&row.profile.FreeGamesUsedToday,
+		&row.profile.FreerollTickets,
 		&balStr,
 		&lockedStr,
 		&wagerStr,
@@ -549,4 +583,18 @@ func pickAvailableUsername(ctx context.Context, tx pgx.Tx, candidate string) (*s
 	}
 
 	return &trimmed, nil
+}
+
+func computeFreeGamesRemaining(limit int, used int) int {
+	if limit <= 0 {
+		return 0
+	}
+	if used < 0 {
+		return limit
+	}
+	rem := limit - used
+	if rem < 0 {
+		return 0
+	}
+	return rem
 }

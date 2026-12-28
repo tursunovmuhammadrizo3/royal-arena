@@ -66,6 +66,16 @@
     </div>
   </article>
 
+  <article class="card ticket-banner">
+    <div class="ticket-copy">
+      <span class="ticket-title num">🎟 Билеты на фриролл: {{ session.freerollTickets() }}</span>
+      <span class="ticket-sub">За каждого приглашённого друга, сыгравшего 1 игру</span>
+    </div>
+    <a routerLink="/referral" class="btn btn-primary btn-sm ticket-cta">
+      Пригласить друга (+1 билет)
+    </a>
+  </article>
+
   <div class="card menu-group">
     <button type="button" class="menu-row" (click)="openSheet('lang')">
       <span class="menu-ico ico-ton" aria-hidden="true">

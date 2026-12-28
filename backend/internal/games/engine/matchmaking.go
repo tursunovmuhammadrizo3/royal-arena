@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
+
+	"pvp-platform/backend/internal/db"
 )
 
 const (
@@ -36,6 +38,7 @@ type QuickMatchResponse struct {
 	BlackTimeMs         int64     `json:"black_time_ms"`
 	TurnStartedAtUnixMs int64     `json:"turn_started_at_unix_ms"`
 	Status              string    `json:"status"`
+	IsFreeGame          bool      `json:"is_free_game,omitempty"`
 	PlayerIDs           []int64   `json:"player_ids"`
 	CurrentTurn         int64     `json:"current_turn"`
 	RNGSeedHash         string    `json:"rng_seed_hash,omitempty"`
@@ -55,6 +58,7 @@ type ActiveMatchSummary struct {
 	TurnStartedAtUnixMs int64     `json:"turn_started_at_unix_ms"`
 	Status              string    `json:"status"`
 	IsPrivate           bool      `json:"is_private"`
+	IsFreeGame          bool      `json:"is_free_game,omitempty"`
 	InviteCode          string    `json:"invite_code,omitempty"`
 	RNGSeedHash         string    `json:"rng_seed_hash,omitempty"`
 	PlayerIDs           []int64   `json:"player_ids"`
@@ -77,6 +81,7 @@ type MatchHistoryItem struct {
 	NetAmount        string    `json:"net_amount"`
 	WinnerID         *int64    `json:"winner_id,omitempty"`
 	IsDraw           bool      `json:"is_draw"`
+	IsFreeGame       bool      `json:"is_free_game,omitempty"`
 	Outcome          string    `json:"outcome"`
 	OpponentID       *int64    `json:"opponent_id,omitempty"`
 	OpponentUsername string    `json:"opponent_username"`
@@ -147,6 +152,10 @@ func loadGameBoundsTx(ctx context.Context, tx pgx.Tx, rawGameCode string, stake 
 	if stake.LessThanOrEqual(decimal.Zero) || !stake.Equal(stake.Round(moneyScale)) {
 		return gameBounds{}, ErrInvalidStake
 	}
+	systemMinStake := db.GetMinStakeTON(ctx, tx)
+	if stake.LessThan(systemMinStake) {
+		return gameBounds{}, ErrMinStake
+	}
 
 	var (
 		gb       gameBounds
@@ -171,11 +180,17 @@ func loadGameBoundsTx(ctx context.Context, tx pgx.Tx, rawGameCode string, stake 
 	if err != nil {
 		return gameBounds{}, fmt.Errorf("parse min stake: %w", err)
 	}
+	if minStake.LessThan(systemMinStake) {
+		minStake = systemMinStake
+	}
 	maxStake, err := decimal.NewFromString(maxStr)
 	if err != nil {
 		return gameBounds{}, fmt.Errorf("parse max stake: %w", err)
 	}
-	if stake.LessThan(minStake) || stake.GreaterThan(maxStake) {
+	if stake.LessThan(minStake) {
+		return gameBounds{}, ErrMinStake
+	}
+	if stake.GreaterThan(maxStake) {
 		return gameBounds{}, ErrInvalidStake
 	}
 
@@ -189,6 +204,10 @@ func loadGameBoundsTx(ctx context.Context, tx pgx.Tx, rawGameCode string, stake 
 }
 
 func (m *MatchManager) createTableTx(ctx context.Context, tx pgx.Tx, creatorID int64, rawGameCode string, stake decimal.Decimal, rawTimeControlSec int, isPrivate bool) (TableSummary, error) {
+	return m.createTableTxWithMode(ctx, tx, creatorID, rawGameCode, stake, rawTimeControlSec, isPrivate, false)
+}
+
+func (m *MatchManager) createTableTxWithMode(ctx context.Context, tx pgx.Tx, creatorID int64, rawGameCode string, stake decimal.Decimal, rawTimeControlSec int, isPrivate bool, isFreeGame bool) (TableSummary, error) {
 	gameCode := strings.ToLower(strings.TrimSpace(rawGameCode))
 	if _, ok := m.getFactory(gameCode); !ok {
 		return TableSummary{}, ErrGameUnavailable
@@ -197,11 +216,29 @@ func (m *MatchManager) createTableTx(ctx context.Context, tx pgx.Tx, creatorID i
 	if err != nil {
 		return TableSummary{}, err
 	}
-	gb, err := loadGameBoundsTx(ctx, tx, gameCode, stake)
-	if err != nil {
-		return TableSummary{}, err
+
+	var gb gameBounds
+	if isFreeGame {
+		stake = decimal.Zero
+		gb, err = loadFreeGameBoundsTx(ctx, tx, gameCode)
+		if err != nil {
+			return TableSummary{}, err
+		}
+		if err := resetAndCheckFreeGameSlotTx(ctx, tx, creatorID, true); err != nil {
+			return TableSummary{}, err
+		}
+	} else {
+		gb, err = loadGameBoundsTx(ctx, tx, gameCode, stake)
+		if err != nil {
+			return TableSummary{}, err
+		}
 	}
 	initialMs := int64(timeControlSec) * 1000
+
+	var creatorIsTest bool
+	if err := tx.QueryRow(ctx, `SELECT is_test FROM users WHERE id = $1`, creatorID).Scan(&creatorIsTest); err != nil {
+		return TableSummary{}, fmt.Errorf("query creator test flag: %w", err)
+	}
 
 	var (
 		matchID    int64
@@ -216,10 +253,10 @@ func (m *MatchManager) createTableTx(ctx context.Context, tx pgx.Tx, creatorID i
 				return TableSummary{}, fmt.Errorf("generate invite code: %w", genErr)
 			}
 			err = tx.QueryRow(ctx, `
-				INSERT INTO matches (game_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_private, invite_code, game_state)
-				VALUES ($1, $2, $3, $4, $4, $5, TRUE, $6, '{}'::jsonb)
+				INSERT INTO matches (game_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_private, is_free_game, invite_code, is_test_match, game_state)
+				VALUES ($1, $2, $3, $4, $4, $5, TRUE, $6, $7, $8, '{}'::jsonb)
 				RETURNING id, created_at
-			`, gb.id, stake.StringFixed(moneyScale), timeControlSec, initialMs, statusWaiting, candidate).Scan(&matchID, &createdAt)
+			`, gb.id, stake.StringFixed(moneyScale), timeControlSec, initialMs, statusWaiting, isFreeGame, candidate, creatorIsTest).Scan(&matchID, &createdAt)
 			if err == nil {
 				inviteCode = candidate
 				inserted = true
@@ -236,10 +273,10 @@ func (m *MatchManager) createTableTx(ctx context.Context, tx pgx.Tx, creatorID i
 		}
 	} else {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO matches (game_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_private, game_state)
-			VALUES ($1, $2, $3, $4, $4, $5, FALSE, '{}'::jsonb)
+			INSERT INTO matches (game_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_private, is_free_game, is_test_match, game_state)
+			VALUES ($1, $2, $3, $4, $4, $5, FALSE, $6, $7, '{}'::jsonb)
 			RETURNING id, created_at
-		`, gb.id, stake.StringFixed(moneyScale), timeControlSec, initialMs, statusWaiting).Scan(&matchID, &createdAt); err != nil {
+		`, gb.id, stake.StringFixed(moneyScale), timeControlSec, initialMs, statusWaiting, isFreeGame, creatorIsTest).Scan(&matchID, &createdAt); err != nil {
 			return TableSummary{}, fmt.Errorf("insert match: %w", err)
 		}
 	}
@@ -251,8 +288,10 @@ func (m *MatchManager) createTableTx(ctx context.Context, tx pgx.Tx, creatorID i
 		return TableSummary{}, fmt.Errorf("insert match creator: %w", err)
 	}
 
-	if err := m.walletService.LockStakeTx(ctx, tx, creatorID, stake, matchID); err != nil {
-		return TableSummary{}, err
+	if !isFreeGame {
+		if err := m.walletService.LockStakeTx(ctx, tx, creatorID, stake, matchID); err != nil {
+			return TableSummary{}, err
+		}
 	}
 
 	var username string
@@ -275,6 +314,7 @@ func (m *MatchManager) createTableTx(ctx context.Context, tx pgx.Tx, creatorID i
 		BlackTimeMs:     initialMs,
 		Status:          statusWaiting,
 		IsPrivate:       isPrivate,
+		IsFreeGame:      isFreeGame,
 		InviteCode:      inviteCode,
 		CreatedAt:       createdAt,
 	}, nil
@@ -288,6 +328,22 @@ func (m *MatchManager) joinLockedMatchTx(
 	commissionPct decimal.Decimal,
 	stake decimal.Decimal,
 	timeControlSec int,
+	creatorID int64,
+	joinerID int64,
+	clientIP string,
+) (*activeMatch, GameEngine, int64, json.RawMessage, error) {
+	return m.joinLockedMatchTxWithMode(ctx, tx, matchID, gameCode, commissionPct, stake, timeControlSec, false, creatorID, joinerID, clientIP)
+}
+
+func (m *MatchManager) joinLockedMatchTxWithMode(
+	ctx context.Context,
+	tx pgx.Tx,
+	matchID int64,
+	gameCode string,
+	commissionPct decimal.Decimal,
+	stake decimal.Decimal,
+	timeControlSec int,
+	isFreeGame bool,
 	creatorID int64,
 	joinerID int64,
 	clientIP string,
@@ -331,8 +387,43 @@ func (m *MatchManager) joinLockedMatchTx(
 		return nil, nil, 0, nil, fmt.Errorf("generate rng commitment: %w", err)
 	}
 
-	if err := m.walletService.LockStakeTx(ctx, tx, joinerID, stake, matchID); err != nil {
-		return nil, nil, 0, nil, err
+	var (
+		creatorIsBot  bool
+		creatorIsTest bool
+		joinerIsBot   bool
+		joinerIsTest  bool
+	)
+	if err := tx.QueryRow(ctx, `SELECT is_bot, is_test FROM users WHERE id = $1`, creatorID).Scan(&creatorIsBot, &creatorIsTest); err != nil {
+		return nil, nil, 0, nil, fmt.Errorf("check creator flags: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT is_bot, is_test FROM users WHERE id = $1`, joinerID).Scan(&joinerIsBot, &joinerIsTest); err != nil {
+		return nil, nil, 0, nil, fmt.Errorf("check joiner flags: %w", err)
+	}
+	if !isFreeGame && creatorIsBot && !joinerIsBot && !joinerIsTest {
+		m.mu.Lock()
+		gate := m.botJoinGate
+		m.mu.Unlock()
+		if gate != nil {
+			allowed, gateErr := gate(ctx, joinerID, stake)
+			if gateErr != nil || !allowed {
+				return nil, nil, 0, nil, ErrTableTaken
+			}
+		}
+	}
+	isTestMatch := creatorIsTest || joinerIsTest
+
+	if isFreeGame {
+		stake = decimal.Zero
+		commissionPct = decimal.Zero
+		if !joinerIsBot {
+			if err := resetAndCheckFreeGameSlotTx(ctx, tx, joinerID, true); err != nil {
+				return nil, nil, 0, nil, err
+			}
+		}
+	} else {
+		if err := m.walletService.LockStakeTx(ctx, tx, joinerID, stake, matchID); err != nil {
+			return nil, nil, 0, nil, err
+		}
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -344,15 +435,11 @@ func (m *MatchManager) joinLockedMatchTx(
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE matches
-		SET status = $1, game_state = $2, rng_seed_hash = $3, time_control_sec = $4, white_time_ms = $5, black_time_ms = $6
+		SET status = $1, game_state = $2, rng_seed_hash = $3, time_control_sec = $4, white_time_ms = $5, black_time_ms = $6,
+		    is_test_match = (is_test_match OR $8)
 		WHERE id = $7
-	`, statusActive, stateJSON, rngSeedHash, tcSec, whiteMs, blackMs, matchID); err != nil {
+	`, statusActive, stateJSON, rngSeedHash, tcSec, whiteMs, blackMs, matchID, isTestMatch); err != nil {
 		return nil, nil, 0, nil, fmt.Errorf("activate match: %w", err)
-	}
-
-	var creatorIsBot bool
-	if err := tx.QueryRow(ctx, `SELECT is_bot FROM users WHERE id = $1`, creatorID).Scan(&creatorIsBot); err != nil {
-		return nil, nil, 0, nil, fmt.Errorf("check creator bot flag: %w", err)
 	}
 
 	am := &activeMatch{
@@ -362,6 +449,8 @@ func (m *MatchManager) joinLockedMatchTx(
 		stake:            stake,
 		commissionPct:    commissionPct,
 		playerIDs:        playerIDs,
+		isFreeGame:       isFreeGame,
+		isTestMatch:      isTestMatch,
 		game:             game,
 		rngSeed:          rngSeed,
 		rngSeedHash:      rngSeedHash,
@@ -396,6 +485,10 @@ func (m *MatchManager) activateStartedMatch(am *activeMatch, turnUserID int64, t
 }
 
 func (m *MatchManager) CreatePrivateTable(ctx context.Context, creatorID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int, clientIP string) (TableSummary, error) {
+	return m.CreatePrivateTableWithMode(ctx, creatorID, rawGameCode, stake, timeControlSec, false, clientIP)
+}
+
+func (m *MatchManager) CreatePrivateTableWithMode(ctx context.Context, creatorID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int, isFreeGame bool, clientIP string) (TableSummary, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return TableSummary{}, fmt.Errorf("begin create private table tx: %w", err)
@@ -404,7 +497,7 @@ func (m *MatchManager) CreatePrivateTable(ctx context.Context, creatorID int64, 
 		_ = tx.Rollback(ctx)
 	}()
 
-	table, err := m.createTableTx(ctx, tx, creatorID, rawGameCode, stake, timeControlSec, true)
+	table, err := m.createTableTxWithMode(ctx, tx, creatorID, rawGameCode, stake, timeControlSec, true, isFreeGame)
 	if err != nil {
 		return TableSummary{}, err
 	}
@@ -442,17 +535,18 @@ func (m *MatchManager) JoinByInviteCode(ctx context.Context, rawCode string, joi
 		timeControlSec int
 		status         string
 		isPrivate      bool
+		isFreeGame     bool
 		inviteCode     string
 		createdAt      time.Time
 	)
 	err = tx.QueryRow(ctx, `
 		SELECT m.id, g.code, g.commission_pct::text, m.stake_amount::text, m.time_control_sec,
-		       m.status, m.is_private, COALESCE(m.invite_code, ''), m.created_at
+		       m.status, m.is_private, m.is_free_game, COALESCE(m.invite_code, ''), m.created_at
 		FROM matches m
 		JOIN games g ON g.id = m.game_id
 		WHERE m.invite_code = $1
 		FOR UPDATE
-	`, code).Scan(&matchID, &gameCode, &commissionStr, &stakeStr, &timeControlSec, &status, &isPrivate, &inviteCode, &createdAt)
+	`, code).Scan(&matchID, &gameCode, &commissionStr, &stakeStr, &timeControlSec, &status, &isPrivate, &isFreeGame, &inviteCode, &createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MatchInfo{}, ErrMatchNotFound
 	}
@@ -476,8 +570,12 @@ func (m *MatchManager) JoinByInviteCode(ctx context.Context, rawCode string, joi
 	if err != nil {
 		return MatchInfo{}, fmt.Errorf("parse commission pct: %w", err)
 	}
+	if isFreeGame {
+		stake = decimal.Zero
+		commissionPct = decimal.Zero
+	}
 
-	am, turnSnap, turnUserID, _, err := m.joinLockedMatchTx(ctx, tx, matchID, gameCode, commissionPct, stake, timeControlSec, creatorID, joinerID, clientIP)
+	am, turnSnap, turnUserID, _, err := m.joinLockedMatchTxWithMode(ctx, tx, matchID, gameCode, commissionPct, stake, timeControlSec, isFreeGame, creatorID, joinerID, clientIP)
 	if err != nil {
 		return MatchInfo{}, err
 	}
@@ -506,17 +604,27 @@ func (m *MatchManager) JoinByInviteCode(ctx context.Context, rawCode string, joi
 		CurrentTurn:         turnUserID,
 		RNGSeedHash:         am.rngSeedHash,
 		IsPrivate:           isPrivate,
+		IsFreeGame:          isFreeGame,
 		InviteCode:          inviteCode,
 		CreatedAt:           createdAt,
 	}, nil
 }
 
 func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode string, stake decimal.Decimal, rawTimeControlSec int, clientIP string) (QuickMatchResponse, error) {
+	return m.QuickMatchWithMode(ctx, userID, rawGameCode, stake, rawTimeControlSec, false, clientIP)
+}
+
+func (m *MatchManager) QuickMatchWithMode(ctx context.Context, userID int64, rawGameCode string, stake decimal.Decimal, rawTimeControlSec int, isFreeGame bool, clientIP string) (QuickMatchResponse, error) {
 	gameCode := strings.ToLower(strings.TrimSpace(rawGameCode))
 	if _, ok := m.getFactory(gameCode); !ok {
 		return QuickMatchResponse{}, ErrGameUnavailable
 	}
-	if stake.LessThanOrEqual(decimal.Zero) || !stake.Equal(stake.Round(moneyScale)) {
+	if isFreeGame {
+		if !isAllowedFreeGameCode(gameCode) {
+			return QuickMatchResponse{}, ErrFreeGameUnsupported
+		}
+		stake = decimal.Zero
+	} else if stake.LessThanOrEqual(decimal.Zero) || !stake.Equal(stake.Round(moneyScale)) {
 		return QuickMatchResponse{}, ErrInvalidStake
 	}
 	timeControlSec, err := normalizeTimeControl(gameCode, rawTimeControlSec)
@@ -532,12 +640,17 @@ func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode
 		_ = tx.Rollback(ctx)
 	}()
 
-	lockKey := fmt.Sprintf("quick_match:%s:%s:%d", gameCode, stake.StringFixed(moneyScale), timeControlSec)
+	lockKey := fmt.Sprintf("quick_match:%s:%s:%d:%t", gameCode, stake.StringFixed(moneyScale), timeControlSec, isFreeGame)
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lockKey); err != nil {
 		return QuickMatchResponse{}, fmt.Errorf("acquire quick match lock: %w", err)
 	}
 
-	gb, err := loadGameBoundsTx(ctx, tx, gameCode, stake)
+	var gb gameBounds
+	if isFreeGame {
+		gb, err = loadFreeGameBoundsTx(ctx, tx, gameCode)
+	} else {
+		gb, err = loadGameBoundsTx(ctx, tx, gameCode, stake)
+	}
 	if err != nil {
 		return QuickMatchResponse{}, err
 	}
@@ -546,15 +659,18 @@ func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode
 		SELECT m.id, mp.user_id, m.created_at
 		FROM matches m
 		JOIN match_players mp ON mp.match_id = m.id
+		JOIN users u ON u.id = mp.user_id
 		WHERE m.game_id = $1
 		  AND m.stake_amount = $2
 		  AND m.time_control_sec = $3
 		  AND m.status = $4
 		  AND m.is_private = FALSE
+		  AND m.is_free_game = $5
 		  AND m.tournament_id IS NULL
+		  AND u.is_bot = FALSE
 		ORDER BY m.created_at ASC, m.id ASC
 		FOR UPDATE OF m SKIP LOCKED
-	`, gb.id, stake.StringFixed(moneyScale), timeControlSec, statusWaiting)
+	`, gb.id, stake.StringFixed(moneyScale), timeControlSec, statusWaiting, isFreeGame)
 	if err != nil {
 		return QuickMatchResponse{}, fmt.Errorf("find quick match candidates: %w", err)
 	}
@@ -590,7 +706,7 @@ func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode
 		if err := checkJoinAllowed(m.cfg.AppEnv, candidate.creatorID, userID, creatorIP, clientIP); err != nil {
 			continue
 		}
-		am, turnSnap, turnUserID, _, err := m.joinLockedMatchTx(ctx, tx, candidate.matchID, gb.code, gb.commissionPct, stake, timeControlSec, candidate.creatorID, userID, clientIP)
+		am, turnSnap, turnUserID, _, err := m.joinLockedMatchTxWithMode(ctx, tx, candidate.matchID, gb.code, gb.commissionPct, stake, timeControlSec, isFreeGame, candidate.creatorID, userID, clientIP)
 		if err != nil {
 			return QuickMatchResponse{}, err
 		}
@@ -611,6 +727,7 @@ func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode
 			BlackTimeMs:         blackMs,
 			TurnStartedAtUnixMs: turnStartMs,
 			Status:              statusActive,
+			IsFreeGame:          isFreeGame,
 			PlayerIDs:           am.playerIDs,
 			CurrentTurn:         turnUserID,
 			RNGSeedHash:         am.rngSeedHash,
@@ -633,12 +750,13 @@ func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode
 			WhiteTimeMs:    initialMs,
 			BlackTimeMs:    initialMs,
 			Status:         statusWaiting,
+			IsFreeGame:     isFreeGame,
 			PlayerIDs:      []int64{userID},
 			CreatedAt:      existingOwn.createdAt,
 		}, nil
 	}
 
-	table, err := m.createTableTx(ctx, tx, userID, gb.code, stake, timeControlSec, false)
+	table, err := m.createTableTxWithMode(ctx, tx, userID, gb.code, stake, timeControlSec, false, isFreeGame)
 	if err != nil {
 		return QuickMatchResponse{}, err
 	}
@@ -662,6 +780,7 @@ func (m *MatchManager) QuickMatch(ctx context.Context, userID int64, rawGameCode
 		WhiteTimeMs:    table.WhiteTimeMs,
 		BlackTimeMs:    table.BlackTimeMs,
 		Status:         statusWaiting,
+		IsFreeGame:     isFreeGame,
 		PlayerIDs:      []int64{userID},
 		CreatedAt:      table.CreatedAt,
 	}, nil
@@ -671,7 +790,7 @@ func (m *MatchManager) ListActiveMatches(ctx context.Context, userID int64) ([]A
 	rows, err := m.pool.Query(ctx, `
 		SELECT m.id, g.code, g.name, g.commission_pct::text, m.stake_amount::text,
 		       m.time_control_sec, m.white_time_ms, m.black_time_ms,
-		       m.status, m.is_private, COALESCE(m.invite_code, ''), COALESCE(m.rng_seed_hash, ''),
+		       m.status, m.is_private, m.is_free_game, COALESCE(m.invite_code, ''), COALESCE(m.rng_seed_hash, ''),
 		       ARRAY(SELECT mp2.user_id FROM match_players mp2 WHERE mp2.match_id = m.id ORDER BY mp2.seat ASC, mp2.user_id ASC),
 		       COALESCE((SELECT COALESCE(u.username, '') FROM match_players mp3 JOIN users u ON u.id = mp3.user_id WHERE mp3.match_id = m.id AND mp3.user_id <> $1 LIMIT 1), ''),
 		       COALESCE((SELECT COALESCE(u.display_name, '') FROM match_players mp3 JOIN users u ON u.id = mp3.user_id WHERE mp3.match_id = m.id AND mp3.user_id <> $1 LIMIT 1), ''),
@@ -705,6 +824,7 @@ func (m *MatchManager) ListActiveMatches(ctx context.Context, userID int64) ([]A
 			&item.BlackTimeMs,
 			&item.Status,
 			&item.IsPrivate,
+			&item.IsFreeGame,
 			&item.InviteCode,
 			&item.RNGSeedHash,
 			&item.PlayerIDs,
@@ -750,7 +870,7 @@ func (m *MatchManager) ListActiveMatches(ctx context.Context, userID int64) ([]A
 func (m *MatchManager) ListMatchHistory(ctx context.Context, userID int64, limit int, offset int) ([]MatchHistoryItem, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT m.id, g.code, g.name, m.stake_amount::text, m.commission_amount::text,
-		       mp.bet_amount::text, mp.payout_amount::text, m.winner_id, m.is_draw,
+		       mp.bet_amount::text, mp.payout_amount::text, m.winner_id, m.is_draw, m.is_free_game,
 		       opp.user_id, COALESCE(u.username, ''), COALESCE(m.rng_seed_hash, ''),
 		       m.tournament_id, m.finished_at
 		FROM match_players mp
@@ -786,6 +906,7 @@ func (m *MatchManager) ListMatchHistory(ctx context.Context, userID int64, limit
 			&payStr,
 			&item.WinnerID,
 			&item.IsDraw,
+			&item.IsFreeGame,
 			&item.OpponentID,
 			&item.OpponentUsername,
 			&item.RNGSeedHash,

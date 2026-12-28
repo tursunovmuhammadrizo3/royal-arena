@@ -152,9 +152,12 @@ func (s *Service) GetActivityTicker(ctx context.Context, limit int) ([]TickerIte
 			JOIN match_players mp ON mp.match_id = m.id AND mp.user_id = m.winner_id
 			WHERE m.status = 'finished'
 			  AND m.is_draw = FALSE
+			  AND m.is_free_game = FALSE
+			  AND m.is_test_match = FALSE
+			  AND u.is_test = FALSE
 			  AND m.winner_id IS NOT NULL
 			  AND m.finished_at IS NOT NULL
-			  AND mp.payout_amount >= 0.15
+			  AND mp.payout_amount >= 0.10
 			UNION ALL
 			SELECT ph.id AS id,
 			       'poker' AS source,
@@ -167,7 +170,10 @@ func (s *Service) GetActivityTicker(ctx context.Context, limit int) ([]TickerIte
 			JOIN poker_tables pt ON pt.id = ph.table_id
 			JOIN poker_hand_players php ON php.hand_id = ph.id
 			JOIN users u ON u.id = php.user_id
-			WHERE (php.payout_amount - php.bet_amount) >= 0.15
+			WHERE ph.is_test_hand = FALSE
+			  AND ph.is_free_hand = FALSE
+			  AND u.is_test = FALSE
+			  AND (php.payout_amount - php.bet_amount) >= 0.10
 		) events
 		ORDER BY finished_at DESC, id DESC
 		LIMIT $1
@@ -223,7 +229,7 @@ func (s *Service) GetLeaderboard(ctx context.Context, userID int64, rawPeriod st
 			       1 AS game_count
 			FROM match_players mp
 			JOIN matches m ON m.id = mp.match_id
-			WHERE m.status = 'finished' AND m.finished_at >= $1
+			WHERE m.status = 'finished' AND m.is_free_game = FALSE AND m.is_test_match = FALSE AND m.finished_at >= $1
 			UNION ALL
 			SELECT php.user_id,
 			       (php.payout_amount - php.bet_amount) AS net_delta,
@@ -231,7 +237,7 @@ func (s *Service) GetLeaderboard(ctx context.Context, userID int64, rawPeriod st
 			       1 AS game_count
 			FROM poker_hand_players php
 			JOIN poker_hands ph ON ph.id = php.hand_id
-			WHERE ph.finished_at >= $1
+			WHERE ph.is_free_hand = FALSE AND ph.is_test_hand = FALSE AND ph.finished_at >= $1
 		),
 		ranked AS (
 			SELECT ROW_NUMBER() OVER (
@@ -249,6 +255,7 @@ func (s *Service) GetLeaderboard(ctx context.Context, userID int64, rawPeriod st
 			       COALESCE(SUM(c.net_delta), 0)::text AS net_profit
 			FROM combined c
 			JOIN users u ON u.id = c.user_id
+			WHERE u.is_test = FALSE
 			GROUP BY u.id, u.username, u.display_name, u.elo_rating
 		)
 		SELECT rank, user_id, username, display_name, elo_rating, matches_played, wins, net_profit
@@ -477,6 +484,7 @@ func computeQuestCounts(ctx context.Context, q rowQuerier, userID int64, dayStar
 		JOIN matches m ON m.id = mp.match_id
 		WHERE mp.user_id = $1
 		  AND m.status = 'finished'
+		  AND m.is_free_game = FALSE
 		  AND m.finished_at >= $2
 		  AND m.finished_at < $3
 	`, userID, dayStart, dayEnd).Scan(&matchesPlayed, &matchesWon); err != nil {
@@ -488,6 +496,7 @@ func computeQuestCounts(ctx context.Context, q rowQuerier, userID int64, dayStar
 		FROM poker_hand_players php
 		JOIN poker_hands ph ON ph.id = php.hand_id
 		WHERE php.user_id = $1
+		  AND ph.is_free_hand = FALSE
 		  AND ph.finished_at >= $2
 		  AND ph.finished_at < $3
 	`, userID, dayStart, dayEnd).Scan(&pokerHands); err != nil {

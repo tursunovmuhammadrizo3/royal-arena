@@ -1,13 +1,15 @@
-.gl-page,.items-stack,.sheet-stack{display:flex;flex-direction:column;gap:12px}
-.gl-header,.gl-title-meta,.metric-cell,.duel-meta,.hist-info,.sheet-field,.live-card,.poker-card{display:flex;flex-direction:column;gap:4px}
+.gl-header,.gl-title-meta,.metric-cell,.duel-meta,.hist-info,.sheet-field,.live-card,.poker-card,.gl-page,.items-stack,.sheet-stack,.preview-box,.rng-box{display:flex;flex-direction:column;gap:4px}
+.gl-page,.items-stack,.sheet-stack{gap:12px}
 .gl-header{gap:10px}
 .live-card,.poker-card{padding:13px;gap:11px}
-.gl-header-top,.gl-emblem-wrap,.poker-top,.poker-foot,.live-head,.live-foot,.hist-top,.hist-actions,.rng-head,.preview-row,.poker-title-row,.seat-wrap,.duel-left,.duel-host-row,.duel-money-row,.live-poker-head,.live-stats,.vs-row{display:flex;align-items:center;gap:8px;min-width:0}
-.poker-top,.poker-foot,.live-head,.live-foot,.hist-top,.hist-actions,.rng-head,.preview-row{justify-content:space-between}
+.gl-header-top,.gl-emblem-wrap,.poker-top,.poker-foot,.live-head,.live-foot,.hist-top,.hist-actions,.rng-head,.preview-row,.poker-title-row,.seat-wrap,.duel-left,.duel-host-row,.duel-money-row,.live-poker-head,.live-stats,.vs-row,.free-count-head,.free-pill-btn{display:flex;align-items:center;gap:8px;min-width:0}
+.poker-top,.poker-foot,.live-head,.live-foot,.hist-top,.hist-actions,.rng-head,.preview-row,.free-count-head,.free-pill-btn{justify-content:space-between}
 .duel-money-row,.live-stats{flex-wrap:wrap;gap:6px}
-.back-btn{width:38px;height:38px;border-radius:12px;background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-surface);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;text-decoration:none}
+.back-btn,.gl-emblem,.quick-pill,.subtab-btn,.scope-btn,.filter-chip,.meta-chip,.fair-chip,.copy-inline-btn{display:inline-flex;align-items:center;border:none;cursor:pointer}
+.back-btn,.gl-emblem,.quick-pill,.subtab-btn,.scope-btn{justify-content:center}
+.back-btn{width:38px;height:38px;border-radius:12px;background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-surface);flex-shrink:0;text-decoration:none}
 .gl-emblem-wrap,.duel-left,.vs-row{flex:1}
-.gl-emblem{width:40px;height:40px;border-radius:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.gl-emblem{width:40px;height:40px;border-radius:13px;flex-shrink:0}
 .gl-emblem-poker{background:rgba(16,185,129,.2);color:#34D399}
 .gl-emblem-bura{background:rgba(244,63,94,.2);color:#FB7185}
 .gl-emblem-checkers{background:rgba(56,189,248,.2);color:#38BDF8}
@@ -18,16 +20,16 @@
 .live-dot{width:6.5px;height:6.5px;border-radius:50%;background:var(--accent-emerald);animation:pulseLive 1.8s ease-in-out infinite}
 .gl-primary-btn,.elo-chip,.vs-tag,.spec-badge{flex-shrink:0;white-space:nowrap}
 .gl-quick-row,.scope-toggle,.invite-actions,.poker-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.quick-pill{height:38px;padding:0 12px;border:none;border-radius:var(--radius-md);background:var(--accent-ton-bg);color:#60A5FA;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;cursor:pointer}
+.quick-pill{height:38px;padding:0 12px;border-radius:var(--radius-md);background:var(--accent-ton-bg);color:#60A5FA;font-size:12px;font-weight:700;gap:6px;text-decoration:none}
 .quick-pill-secondary{background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-surface)}
 .subtabs,.scope-toggle{padding:4px;gap:4px;border-radius:var(--radius-md);background:var(--bg-inset);box-shadow:inset 0 2px 6px rgba(0,0,0,.36)}
 .subtabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-.subtab-btn,.scope-btn{height:36px;padding:0 8px;border:none;border-radius:10px;background:transparent;color:var(--text-muted);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;white-space:nowrap}
+.subtab-btn,.scope-btn{height:36px;padding:0 8px;border-radius:10px;background:transparent;color:var(--text-muted);font-size:11.5px;font-weight:700;gap:5px;white-space:nowrap}
 .subtab-active,.scope-active{background:var(--bg-elevated);color:var(--text-primary);box-shadow:0 2px 8px rgba(0,0,0,.36)}
 .subtab-count{padding:1px 6px;border-radius:var(--radius-pill);background:var(--accent-emerald-bg);color:var(--accent-emerald);font-size:10px;font-weight:800}
 .filter-row{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .filter-row::-webkit-scrollbar{display:none}
-.filter-chip{height:32px;padding:0 12px;border:none;border-radius:var(--radius-pill);background:var(--bg-surface);color:var(--text-secondary);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;cursor:pointer}
+.filter-chip{height:32px;padding:0 12px;border-radius:var(--radius-pill);background:var(--bg-surface);color:var(--text-secondary);font-size:11.5px;font-weight:700;gap:4px;white-space:nowrap;flex-shrink:0}
 .filter-active,.stake-chip-active{background:var(--accent-primary);color:var(--text-on-primary)}
 .empty-box{padding:28px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
 .empty-copy,.warn-note,.invite-label{margin:0;font-size:12px;color:var(--text-secondary);line-height:1.45}
@@ -36,7 +38,7 @@
 .duel-host{font-size:13px}
 .vs-name{font-size:12px;font-weight:700;max-width:82px}
 .poker-metrics,.preview-box,.rng-box{padding:11px 12px;border-radius:var(--radius-md);background:var(--bg-inset)}
-.preview-box,.rng-box{display:flex;flex-direction:column;gap:8px}
+.preview-box,.rng-box{gap:8px}
 .metric-lbl,.hist-time{font-size:10.5px;font-weight:700;color:var(--text-muted)}
 .metric-val{font-size:12.5px;font-weight:800;color:var(--text-primary)}
 .seat-dots{display:inline-flex;align-items:center;gap:4px}
@@ -60,14 +62,13 @@
 .hist-row{padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--border-subtle)}
 .hist-row:last-child{border-bottom:none}
 .hist-winner{font-size:13px;font-weight:800;color:var(--text-primary)}
-.meta-chip,.fair-chip,.copy-inline-btn{height:28px;padding:0 9px;border:none;border-radius:var(--radius-pill);font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.meta-chip,.fair-chip,.copy-inline-btn{height:28px;padding:0 9px;border-radius:var(--radius-pill);font-size:10.5px;font-weight:700;gap:5px}
 .meta-chip{background:var(--bg-elevated);color:var(--text-secondary)}
 .sheet-field{gap:8px}
 .sheet-label{font-size:12px;font-weight:700;color:var(--text-secondary)}
 .chip-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .chip-grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .stake-chip{height:38px;border:none;border-radius:var(--radius-sm);background:var(--bg-inset);color:var(--text-primary);font-size:12.5px;font-weight:800;cursor:pointer}
-.stake-chip-active{background:var(--accent-primary);color:var(--text-on-primary)}
 .preview-row{font-size:12.5px;color:var(--text-secondary)}
 .preview-total{font-size:14px;color:var(--text-primary)}
 .preview-divider{height:1px;background:var(--border-subtle)}
@@ -76,3 +77,10 @@
 .invite-actions,.full-btn{width:100%}
 .join-code-row{display:flex;gap:8px}
 .rng-hash{word-break:break-all;font-size:11.5px;color:var(--text-primary)}
+.poker-card-free{box-shadow:var(--shadow-surface),inset 0 0 0 1px rgba(0,231,1,.32)}
+.poker-card-highlight{box-shadow:var(--shadow-elevated),inset 0 0 0 1.5px rgba(0,231,1,.65)}
+.free-poker-note{margin:0;font-size:11.5px;font-weight:600;color:#B1BAD3;line-height:1.35}
+.free-remaining-badge{padding:2px 8px;border-radius:var(--radius-pill);background:var(--accent-emerald-bg);color:var(--accent-emerald);font-size:10.5px;font-weight:800}
+.free-pill-btn{width:100%;min-height:44px;padding:0 14px;border:1px solid rgba(0,231,1,.34);border-radius:var(--radius-md);background:#0F212E;color:#fff;font-size:13px;font-weight:800;cursor:pointer}
+.free-pill-active{background:var(--accent-primary);border-color:var(--accent-primary);color:var(--text-on-primary)}
+.free-pill-meta{font-size:11.5px;font-weight:800}

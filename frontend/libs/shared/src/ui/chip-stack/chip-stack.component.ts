@@ -159,7 +159,7 @@ function resolveChipTheme(nano: bigint): ChipTheme {
 })
 export class ChipStackComponent {
   readonly amount = input<string>('0');
-  readonly unit = input<'TON' | 'BB'>('TON');
+  readonly unit = input<'TON' | 'BB' | 'ФИШ.'>('TON');
   readonly bigBlind = input<string>('');
   readonly label = input<string>('');
   readonly size = input<'sm' | 'md'>('sm');
@@ -185,6 +185,9 @@ export class ChipStackComponent {
 
   readonly displayText = computed(() => {
     const amt = this.amountNano();
+    if (this.unit() === 'ФИШ.') {
+      return formatNanoTon(amt, 0);
+    }
     if (this.unit() === 'BB' && this.bbNano() > 0n) {
       return formatBigBlindValue(amt, this.bbNano());
     }

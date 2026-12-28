@@ -58,6 +58,8 @@ func NewHandler(service *Service, logger *slog.Logger) *Handler {
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/telegram", h.handleTelegramAuth)
 	mux.Handle("GET /api/v1/auth/me", h.service.RequirePlayerAuth(http.HandlerFunc(h.handleMe)))
+	mux.Handle("GET /api/v1/profile", h.service.RequirePlayerAuth(http.HandlerFunc(h.handleMe)))
+	mux.Handle("POST /api/v1/profile/onboarding-complete", h.service.RequirePlayerAuth(http.HandlerFunc(h.handleCompleteOnboarding)))
 	mux.Handle("POST /api/v1/auth/accept-terms", h.service.RequirePlayerAuth(http.HandlerFunc(h.handleAcceptTerms)))
 	mux.Handle("PATCH /api/v1/profile/preferences", h.service.RequirePlayerAuth(http.HandlerFunc(h.handleUpdatePreferences)))
 	mux.HandleFunc("POST /api/admin/auth/login", h.handleAdminLogin)
@@ -111,6 +113,22 @@ func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 	profile, err := h.service.GetPlayerProfile(r.Context(), user.ID)
 	if err != nil {
 		h.handleAuthError(w, "get_player_profile_failed", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, profile)
+}
+
+func (h *Handler) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	profile, err := h.service.CompleteOnboarding(r.Context(), user.ID)
+	if err != nil {
+		h.handleAuthError(w, "complete_onboarding_failed", err)
 		return
 	}
 

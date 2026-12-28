@@ -4,6 +4,7 @@ export type WsConnectionState = 'disconnected' | 'connecting' | 'connected';
 
 export interface ApiErrorResponse {
   error: string;
+  code?: string;
 }
 
 export interface ItemsResponse<T> {
@@ -33,6 +34,10 @@ export interface PlayerProfile {
   accepted_terms_version?: string;
   preferred_lang?: AppLang;
   preferred_theme?: AppTheme;
+  onboarding_completed?: boolean;
+  free_games_used_today?: number;
+  free_games_remaining?: number;
+  freeroll_tickets?: number;
 }
 
 export interface TelegramAuthResponse {
@@ -176,6 +181,7 @@ export interface TableSummary {
   turn_started_at_unix_ms?: number;
   status: string;
   is_private?: boolean;
+  is_free_game?: boolean;
   invite_code?: string;
   created_at: string;
 }
@@ -184,6 +190,7 @@ export interface CreateTableRequest {
   game_code: GameCode;
   stake_amount: string;
   time_control_sec?: number;
+  is_free_game?: boolean;
 }
 
 export interface LiveMatchPlayer {
@@ -256,8 +263,21 @@ export interface MatchInfo {
   current_turn: number;
   rng_seed_hash?: string;
   is_private?: boolean;
+  is_free_game?: boolean;
   invite_code?: string;
   created_at: string;
+}
+
+export interface RematchResponse {
+  status: 'offered' | 'started' | string;
+  source_match_id: number;
+  match_id?: number;
+  game_code: GameCode;
+  stake_amount: string;
+  is_free_game: boolean;
+  time_control_sec: number;
+  opponent_id: number;
+  expires_at?: string;
 }
 
 export interface QuickMatchResponse {
@@ -285,6 +305,7 @@ export interface ActiveMatchSummary {
   turn_started_at_unix_ms?: number;
   status: string;
   is_private: boolean;
+  is_free_game?: boolean;
   invite_code?: string;
   rng_seed_hash?: string;
   player_ids: number[];
@@ -309,6 +330,7 @@ export interface MatchHistoryItem {
   opponent_id?: number;
   opponent_username: string;
   rng_seed_hash: string;
+  is_free_game?: boolean;
   tournament_id?: number;
   finished_at: string;
 }

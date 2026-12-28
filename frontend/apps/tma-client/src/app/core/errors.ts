@@ -12,3 +12,13 @@ export function extractErrorMessage(err: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+export function extractErrorCode(err: unknown): string | null {
+  if (err instanceof HttpErrorResponse) {
+    const body = err.error as { code?: string } | null;
+    if (body && typeof body.code === 'string' && body.code.trim()) {
+      return body.code.trim();
+    }
+  }
+  return null;
+}

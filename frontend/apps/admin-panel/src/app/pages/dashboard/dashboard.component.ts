@@ -17,7 +17,7 @@ import { AdminWalletHealthComponent } from '../../shared/admin-wallet-health.com
         <div>
           <h2 class="admin-title">Dashboard</h2>
           <p class="admin-subtitle">
-            Platformaning asosiy moliyaviy va o‘yin ko‘rsatkichlari
+            Faqat haqiqiy o‘yinchilarning moliyaviy va o‘yin ko‘rsatkichlari (bot va sinov akkauntlarsiz)
             @if (lastUpdated(); as updated) {
               <span class="ml-2 text-[var(--text-muted)] num">· Yangilandi: {{ updated | date: 'HH:mm:ss' }}</span>
             }

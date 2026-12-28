@@ -18,6 +18,7 @@ export class PokerSheetsComponent {
   readonly sliderSteps = SLIDER_STEPS;
   readonly handRankGuide = HAND_RANK_GUIDE;
 
+  readonly isFreeTable = input<boolean>(false);
   readonly tableName = input.required<string>();
   readonly maxSeats = input.required<number>();
   readonly walletBalanceRaw = input.required<string>();
@@ -89,6 +90,14 @@ export class PokerSheetsComponent {
 
   formatNanoTonValue(value: bigint): string {
     return formatNanoTon(value);
+  }
+
+  formatChipsValue(raw: string | undefined | null): string {
+    return formatTon(raw, 0);
+  }
+
+  formatChipsNano(value: bigint): string {
+    return formatNanoTon(value, 0);
   }
 
   formatHashPreview(value: string): string {

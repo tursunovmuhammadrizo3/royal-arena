@@ -45,6 +45,7 @@ var (
 	ErrAlreadyJoined         = errors.New("already joined tournament")
 	ErrInvalidStatusFilter   = errors.New("invalid status filter")
 	ErrTournamentNotCanceled = errors.New("tournament cannot be canceled")
+	ErrInsufficientTickets   = errors.New("insufficient freeroll tickets")
 
 	decimalSeventy = decimal.NewFromInt(70)
 )
@@ -214,6 +215,12 @@ func (s *Service) CancelTournament(ctx context.Context, tournamentID int64) (Tou
 	slices.Sort(sortedPlayers)
 
 	for _, uid := range sortedPlayers {
+		if entryFee.IsZero() {
+			if _, err := tx.Exec(ctx, "UPDATE users SET freeroll_tickets = freeroll_tickets + 1 WHERE id = $1", uid); err != nil {
+				return Tournament{}, fmt.Errorf("refund freeroll ticket: %w", err)
+			}
+			continue
+		}
 		if status == statusScheduled {
 			if err := s.walletService.RefundStakeTx(ctx, tx, uid, entryFee, tournamentID); err != nil {
 				return Tournament{}, err
@@ -310,13 +317,27 @@ func (s *Service) JoinTournament(ctx context.Context, tournamentID int64, userID
 		return Tournament{}, fmt.Errorf("parse prize pool: %w", err)
 	}
 
-	if err := s.walletService.LockStakeTx(ctx, tx, userID, entryFee, tournamentID); err != nil {
-		return Tournament{}, err
+	newPrizePool := prizePool
+	if entryFee.IsZero() {
+		var tickets int
+		if err := tx.QueryRow(ctx, "SELECT freeroll_tickets FROM users WHERE id = $1 FOR UPDATE", userID).Scan(&tickets); err != nil {
+			return Tournament{}, fmt.Errorf("lock user freeroll tickets: %w", err)
+		}
+		if tickets < 1 {
+			return Tournament{}, ErrInsufficientTickets
+		}
+		if _, err := tx.Exec(ctx, "UPDATE users SET freeroll_tickets = freeroll_tickets - 1 WHERE id = $1", userID); err != nil {
+			return Tournament{}, fmt.Errorf("consume freeroll ticket: %w", err)
+		}
+	} else {
+		if err := s.walletService.LockStakeTx(ctx, tx, userID, entryFee, tournamentID); err != nil {
+			return Tournament{}, err
+		}
+		newPrizePool = prizePool.Add(entryFee)
 	}
 
 	bracket.Players = append(bracket.Players, userID)
 	isFull := len(bracket.Players) >= maxPlayers
-	newPrizePool := prizePool.Add(entryFee)
 	updatedRaw, err := json.Marshal(bracket)
 	if err != nil {
 		return Tournament{}, fmt.Errorf("encode bracket data: %w", err)
@@ -462,6 +483,12 @@ func (s *Service) startOrCancelTournament(ctx context.Context, tournamentID int6
 
 	if len(bracket.Players) < 2 {
 		for _, uid := range sortedPlayers {
+			if entryFee.IsZero() {
+				if _, err := tx.Exec(ctx, "UPDATE users SET freeroll_tickets = freeroll_tickets + 1 WHERE id = $1", uid); err != nil {
+					return fmt.Errorf("refund freeroll ticket: %w", err)
+				}
+				continue
+			}
 			if err := s.walletService.RefundStakeTx(ctx, tx, uid, entryFee, tournamentID); err != nil {
 				return err
 			}
@@ -476,9 +503,11 @@ func (s *Service) startOrCancelTournament(ctx context.Context, tournamentID int6
 		return nil
 	}
 
-	for _, uid := range sortedPlayers {
-		if err := s.walletService.ConsumeLockedTx(ctx, tx, uid, entryFee, txTypeTournamentEntry, tournamentID); err != nil {
-			return err
+	if !entryFee.IsZero() {
+		for _, uid := range sortedPlayers {
+			if err := s.walletService.ConsumeLockedTx(ctx, tx, uid, entryFee, txTypeTournamentEntry, tournamentID); err != nil {
+				return err
+			}
 		}
 	}
 

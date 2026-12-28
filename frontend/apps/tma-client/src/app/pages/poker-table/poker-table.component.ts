@@ -5,6 +5,7 @@ import { Subscription, firstValueFrom } from 'rxjs';
 import {
   ApiService,
   AvatarTimerComponent,
+  BottomSheetComponent,
   ChipStackComponent,
   ItemsResponse,
   PlayingCardComponent,
@@ -25,6 +26,7 @@ import { formatNanoTonExact, formatTon } from '../../core/money';
 import { SessionService } from '../../core/session.service';
 import { copyTextToClipboard } from '../../core/social.utils';
 import { TelegramService } from '../../core/telegram.service';
+import { StoryShareCardComponent } from '../../shared/story-share-card.component';
 import { PokerDockComponent } from './poker-dock.component';
 import { PokerSheetsComponent } from './poker-sheets.component';
 import {
@@ -60,9 +62,11 @@ import {
   imports: [
     CommonModule,
     RouterLink,
+    BottomSheetComponent,
     PlayingCardComponent,
     ChipStackComponent,
     AvatarTimerComponent,
+    StoryShareCardComponent,
     PokerDockComponent,
     PokerSheetsComponent,
     SkeletonComponent,
@@ -129,19 +133,33 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
   readonly latestSeedHash = signal<string>('');
   readonly latestSeed = signal<string>('');
   readonly latestSeedHand = signal<number>(0);
+  readonly pokerStoryShare = signal<{ shareCardUrl: string; shareBotLink: string; amountText: string } | null>(null);
 
+  readonly isFreeTable = computed(
+    () => Boolean(this.pokerState()?.is_free_game || this.tableSummary()?.is_free_game),
+  );
   readonly maxSeats = computed(() => this.pokerState()?.max_seats ?? this.tableSummary()?.max_seats ?? 5);
   readonly isNineMax = computed(() => this.maxSeats() === 9);
-  readonly tableName = computed(
-    () => this.pokerState()?.name ?? this.tableSummary()?.name ?? `Poker stol #${this.tableId()}`,
-  );
+  readonly tableName = computed(() => {
+    if (this.isFreeTable()) {
+      return 'Тренировка (0 TON)';
+    }
+    return this.pokerState()?.name ?? this.tableSummary()?.name ?? `Poker stol #${this.tableId()}`;
+  });
   readonly smallBlindRaw = computed(() => this.pokerState()?.small_blind ?? this.tableSummary()?.small_blind ?? '0');
   readonly bigBlindRaw = computed(() => this.pokerState()?.big_blind ?? this.tableSummary()?.big_blind ?? '0');
   readonly bigBlindNano = computed(() => parseTonOrZero(this.bigBlindRaw()));
   readonly smallBlindNano = computed(() => parseTonOrZero(this.smallBlindRaw()));
   readonly minBuyInRaw = computed(() => this.pokerState()?.min_buy_in ?? this.tableSummary()?.min_buy_in ?? '0');
   readonly maxBuyInRaw = computed(() => this.pokerState()?.max_buy_in ?? this.tableSummary()?.max_buy_in ?? '0');
-  readonly minBuyInNano = computed(() => parseTonOrZero(this.minBuyInRaw()));
+  readonly minBuyInNano = computed(() => {
+    const parsed = parseTonOrZero(this.minBuyInRaw());
+    if (this.isFreeTable()) {
+      return parsed;
+    }
+    const minFloor = 100_000_000n;
+    return parsed > 0n && parsed < minFloor ? minFloor : parsed;
+  });
   readonly maxBuyInNano = computed(() => parseTonOrZero(this.maxBuyInRaw()));
   readonly turnTotalSeconds = computed(
     () => this.pokerState()?.turn_seconds ?? this.tableSummary()?.turn_seconds ?? 20,
@@ -291,11 +309,14 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
 
   readonly effectiveBuyInMaxNano = computed(() => {
     const tableMax = this.maxBuyInNano();
+    if (this.isFreeTable()) {
+      return tableMax;
+    }
     const wallet = this.walletBalanceNano();
     return wallet < tableMax ? wallet : tableMax;
   });
   readonly canAffordMinBuyIn = computed(
-    () => this.minBuyInNano() > 0n && this.walletBalanceNano() >= this.minBuyInNano(),
+    () => this.isFreeTable() || (this.minBuyInNano() > 0n && this.walletBalanceNano() >= this.minBuyInNano()),
   );
   readonly buyInTickNano = computed(() =>
     resolveRaiseTick(this.bigBlindNano() > 0n ? this.bigBlindNano() : this.smallBlindNano(), this.minBuyInNano(), this.effectiveBuyInMaxNano()),
@@ -308,6 +329,9 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
   readonly rebuyMaxAllowedNano = computed(() => {
     const room = this.maxBuyInNano() - this.heroStackNano();
     const capped = room > 0n ? room : 0n;
+    if (this.isFreeTable()) {
+      return capped;
+    }
     const wallet = this.walletBalanceNano();
     return wallet < capped ? wallet : capped;
   });
@@ -345,7 +369,14 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
     return Boolean(state?.hand_active && hero && hero.in_hand && !hero.folded);
   });
 
+  readonly chipUnit = computed<'TON' | 'BB' | 'ФИШ.'>(() =>
+    this.isFreeTable() ? 'ФИШ.' : this.displayUnit(),
+  );
+
   readonly blindsHeaderText = computed(() => {
+    if (this.isFreeTable()) {
+      return `${formatTon(this.smallBlindRaw(), 0)}/${formatTon(this.bigBlindRaw(), 0)} фишек`;
+    }
     if (this.displayUnit() === 'BB') {
       return `1 BB = ${formatTon(this.bigBlindRaw())} TON`;
     }
@@ -394,12 +425,28 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
 
       const userId = this.session.user()?.id;
       if (userId && msg.showdown?.payouts) {
-        const payout = parseTonOrZero(msg.showdown.payouts[String(userId)]);
+        const payoutStr = msg.showdown.payouts[String(userId)];
+        const payout = parseTonOrZero(payoutStr);
         if (payout > 0n) {
           this.telegram.haptic('success');
         }
+        if (msg.share_card_url?.trim()) {
+          this.pokerStoryShare.set({
+            shareCardUrl: msg.share_card_url.trim(),
+            shareBotLink: msg.share_bot_link?.trim() || this.session.botReferralLink(),
+            amountText: formatTon(payoutStr, 2),
+          });
+        }
+      } else if (msg.share_card_url?.trim()) {
+        this.pokerStoryShare.set({
+          shareCardUrl: msg.share_card_url.trim(),
+          shareBotLink: msg.share_bot_link?.trim() || this.session.botReferralLink(),
+          amountText: formatTon(msg.pot_total, 2),
+        });
       }
-      void this.session.refreshWallet();
+      if (!msg.is_free_game) {
+        void this.session.refreshWallet();
+      }
     });
 
     effect(() => {
@@ -575,8 +622,10 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
       this.buyInSheetOpen.set(false);
       this.applyServerState(state);
       this.ws.joinPokerTable(id);
-      await this.session.refreshWallet();
-      this.toast.success('Stolga muvaffaqiyatli o‘tirdingiz.');
+      if (!this.isFreeTable()) {
+        await this.session.refreshWallet();
+      }
+      this.toast.success(this.isFreeTable() ? 'Вы сели за тренировочный стол.' : 'Вы успешно сели за стол.');
     } catch (err) {
       this.telegram.haptic('error');
       this.toast.error(resolvePokerErrorUz(extractErrorMessage(err, 'Stolga o‘tirib bo‘lmadi.'), 'Stolga o‘tirib bo‘lmadi.'));
@@ -621,11 +670,13 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
       this.telegram.haptic('success');
       this.rebuySheetOpen.set(false);
       this.applyServerState(state);
-      await this.session.refreshWallet();
+      if (!this.isFreeTable()) {
+        await this.session.refreshWallet();
+      }
       this.toast.success(
         this.heroInActiveHand()
-          ? 'Qo‘shimcha chip keyingi qo‘lda qo‘shiladi.'
-          : 'Qo‘shimcha chip stekka qo‘shildi.',
+          ? 'Фишки добавятся в следующей раздаче.'
+          : 'Фишки добавлены к стеку.',
       );
     } catch (err) {
       this.telegram.haptic('error');
@@ -667,11 +718,19 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
       this.preAction.set(null);
       if (result.status === 'pending_stand') {
         this.telegram.haptic('medium');
-        this.toast.info('Qo‘l tugagach stoldan turib, balans qaytariladi.');
+        this.toast.info(
+          this.isFreeTable()
+            ? 'После завершения раздачи вы встанете из-за стола.'
+            : 'После завершения раздачи стек вернётся в кошелёк.',
+        );
       } else {
         this.telegram.haptic('success');
-        this.toast.success(`${formatTon(result.cashed_out)} TON hamyonga qaytarildi.`);
-        await this.session.refreshWallet();
+        if (this.isFreeTable()) {
+          this.toast.success('Вы встали из-за тренировочного стола.');
+        } else {
+          this.toast.success(`${formatTon(result.cashed_out)} TON возвращено в кошелёк.`);
+          await this.session.refreshWallet();
+        }
       }
       this.ws.joinPokerTable(this.tableId());
     } catch (err) {
@@ -774,14 +833,23 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
   }
 
   formatStack(raw: string | undefined | null): string {
+    if (this.isFreeTable()) {
+      return formatTon(raw, 0);
+    }
     return formatPokerCompact(raw, this.displayUnit(), this.bigBlindRaw());
   }
 
   formatMoney(raw: string | undefined | null): string {
+    if (this.isFreeTable()) {
+      return `${formatTon(raw, 0)} фиш.`;
+    }
     return formatPokerAmount(raw, this.displayUnit(), this.bigBlindRaw());
   }
 
   formatNano(amountNano: bigint): string {
+    if (this.isFreeTable()) {
+      return `${formatTon(formatNanoTonExact(amountNano), 0)} фишек`;
+    }
     return formatNanoByUnit(amountNano, this.displayUnit(), this.bigBlindNano());
   }
 
@@ -903,6 +971,7 @@ export class PokerTablePageComponent implements OnInit, OnDestroy {
     this.cashOutSheetOpen.set(false);
     this.fairPlaySheetOpen.set(false);
     this.helpSheetOpen.set(false);
+    this.pokerStoryShare.set(null);
     this.wasHeroTurn = false;
     this.lastAutoActedKey = '';
   }

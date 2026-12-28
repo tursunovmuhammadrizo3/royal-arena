@@ -23,6 +23,7 @@ type listResponse struct {
 
 type errorResponse struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
 }
 
 func NewHandler(service *Service, logger *slog.Logger) *Handler {
@@ -89,6 +90,8 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrTournamentNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, ErrInsufficientTickets):
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error(), Code: "INSUFFICIENT_FREEROLL_TICKETS"})
 	case errors.Is(err, ErrTournamentNotOpen),
 		errors.Is(err, ErrTournamentFull),
 		errors.Is(err, ErrAlreadyJoined),

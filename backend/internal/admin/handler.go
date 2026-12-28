@@ -34,6 +34,15 @@ type blockUserResponse struct {
 	IsBlocked bool  `json:"is_blocked"`
 }
 
+type testFlagRequest struct {
+	IsTest *bool `json:"is_test"`
+}
+
+type testFlagResponse struct {
+	ID     int64 `json:"id"`
+	IsTest bool  `json:"is_test"`
+}
+
 type approveWithdrawalRequest struct {
 	TxHash string `json:"tx_hash"`
 }
@@ -81,7 +90,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, requireAdminAuth func(http.
 	mux.Handle("POST /api/admin/tournaments/{id}/cancel", requireAdminAuth(http.HandlerFunc(h.handleCancelTournament)))
 	mux.Handle("GET /api/admin/users", requireAdminAuth(http.HandlerFunc(h.handleListUsers)))
 	mux.Handle("PATCH /api/admin/users/{id}/block", requireAdminAuth(http.HandlerFunc(h.handleBlockUser)))
+	mux.Handle("PATCH /api/admin/users/{id}/test-flag", requireAdminAuth(http.HandlerFunc(h.handleSetUserTestFlag)))
 	mux.Handle("POST /api/admin/users/{id}/balance", requireAdminAuth(http.HandlerFunc(h.handleAdjustUserBalance)))
+	mux.Handle("POST /api/admin/system/reset-data", requireAdminAuth(http.HandlerFunc(h.handleResetSystemData)))
 	mux.Handle("GET /api/admin/withdrawals", requireAdminAuth(http.HandlerFunc(h.handleListWithdrawals)))
 	mux.Handle("POST /api/admin/withdrawals/{id}/approve", requireAdminAuth(http.HandlerFunc(h.handleApproveWithdrawal)))
 	mux.Handle("POST /api/admin/withdrawals/{id}/reject", requireAdminAuth(http.HandlerFunc(h.handleRejectWithdrawal)))
@@ -292,6 +303,41 @@ func (h *Handler) handleBlockUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, blockUserResponse{ID: targetID, IsBlocked: *req.IsBlocked})
 }
 
+func (h *Handler) handleSetUserTestFlag(w http.ResponseWriter, r *http.Request) {
+	targetID, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+
+	var req testFlagRequest
+	if err := decodeJSON(w, r, &req); err != nil || req.IsTest == nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	if err := h.service.SetUserTestFlag(r.Context(), targetID, *req.IsTest); err != nil {
+		h.handleError(w, "admin_set_user_test_flag_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, testFlagResponse{ID: targetID, IsTest: *req.IsTest})
+}
+
+func (h *Handler) handleResetSystemData(w http.ResponseWriter, r *http.Request) {
+	var req ResetSystemDataInput
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	res, err := h.service.ResetSystemData(r.Context(), req)
+	if err != nil {
+		h.handleError(w, "admin_reset_system_data_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *Handler) handleAdjustUserBalance(w http.ResponseWriter, r *http.Request) {
 	targetID, err := parsePositiveID(r.PathValue("id"))
 	if err != nil {
@@ -469,11 +515,13 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 	switch {
 	case errors.Is(err, ErrInvalidSetting),
 		errors.Is(err, ErrInvalidGameUpdate),
+		errors.Is(err, ErrMinStake),
 		errors.Is(err, ErrInvalidTournament),
 		errors.Is(err, ErrInvalidPokerTable),
 		errors.Is(err, ErrInvalidStatusFilter),
 		errors.Is(err, ErrInvalidRejectReason),
 		errors.Is(err, ErrInvalidUserType),
+		errors.Is(err, ErrInvalidResetConfirmation),
 		errors.Is(err, tournament.ErrInvalidStatusFilter),
 		errors.Is(err, wallet.ErrInvalidTxHash),
 		errors.Is(err, wallet.ErrInvalidAmount),

@@ -19,6 +19,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"pvp-platform/backend/internal/config"
+	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/wallet"
 )
 
@@ -50,15 +51,18 @@ type StateMessage struct {
 }
 
 type HandFinishedMessage struct {
-	Type        string         `json:"type"`
-	TableID     int64          `json:"table_id"`
-	HandNumber  int64          `json:"hand_number"`
-	PotTotal    string         `json:"pot_total"`
-	RakeAmount  string         `json:"rake_amount"`
-	RNGSeedHash string         `json:"rng_seed_hash"`
-	RNGSeed     string         `json:"rng_seed"`
-	Showdown    *TableShowdown `json:"showdown,omitempty"`
-	State       TableView      `json:"state"`
+	Type         string         `json:"type"`
+	TableID      int64          `json:"table_id"`
+	HandNumber   int64          `json:"hand_number"`
+	PotTotal     string         `json:"pot_total"`
+	RakeAmount   string         `json:"rake_amount"`
+	IsFreeGame   bool           `json:"is_free_game,omitempty"`
+	ShareCardURL string         `json:"share_card_url,omitempty"`
+	ShareBotLink string         `json:"share_bot_link,omitempty"`
+	RNGSeedHash  string         `json:"rng_seed_hash"`
+	RNGSeed      string         `json:"rng_seed"`
+	Showdown     *TableShowdown `json:"showdown,omitempty"`
+	State        TableView      `json:"state"`
 }
 
 type StandResult struct {
@@ -76,6 +80,8 @@ type HandPlayerSettlement struct {
 
 type HouseHandSettler func(ctx context.Context, tableID int64, handID int64, players []HandPlayerSettlement) error
 
+type ShareCardCreator func(ctx context.Context, userID int64, username string, gameCode string, winAmount decimal.Decimal, isFreeGame bool) (shareCardURL string, shareBotLink string, err error)
+
 type Manager struct {
 	pool          *pgxpool.Pool
 	walletService *wallet.Service
@@ -90,6 +96,7 @@ type Manager struct {
 	onHousePokerTurn         OnPokerTurn
 	onHousePokerHandFinished OnPokerHandFinished
 	houseHandSettler         HouseHandSettler
+	shareCardCreator         ShareCardCreator
 	onLobbyChanged           func(gameCode string, reason string)
 }
 
@@ -114,6 +121,7 @@ type TableSnapshot struct {
 	MinBuyIn       decimal.Decimal
 	MaxBuyIn       decimal.Decimal
 	IsActive       bool
+	IsFreeGame     bool
 	HandActive     bool
 	Settling       bool
 	Street         string
@@ -180,6 +188,12 @@ func (m *Manager) SetOnHousePokerHandFinished(cb OnPokerHandFinished) {
 func (m *Manager) SetHouseHandSettler(cb HouseHandSettler) {
 	m.mu.Lock()
 	m.houseHandSettler = cb
+	m.mu.Unlock()
+}
+
+func (m *Manager) SetShareCardCreator(fn ShareCardCreator) {
+	m.mu.Lock()
+	m.shareCardCreator = fn
 	m.mu.Unlock()
 }
 
@@ -253,6 +267,7 @@ func (m *Manager) SnapshotTables() []TableSnapshot {
 			MinBuyIn:       t.cfg.MinBuyIn,
 			MaxBuyIn:       t.cfg.MaxBuyIn,
 			IsActive:       t.cfg.IsActive,
+			IsFreeGame:     t.cfg.IsFreeGame,
 			HandActive:     t.handActive,
 			Settling:       t.settling,
 			Street:         t.street,
@@ -507,7 +522,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	rows, err := m.pool.Query(ctx, `
 		SELECT id, name, max_seats, small_blind::text, big_blind::text,
 		       min_buy_in::text, max_buy_in::text, rake_pct::text, rake_cap::text,
-		       turn_seconds, time_bank_seconds, is_active
+		       turn_seconds, time_bank_seconds, is_active, is_free_game
 		FROM poker_tables
 		WHERE is_active = TRUE
 		ORDER BY id ASC
@@ -567,6 +582,47 @@ func (m *Manager) Stop() {
 	}
 }
 
+func (m *Manager) ClearAllTables() {
+	m.mu.RLock()
+	list := make([]*table, 0, len(m.tables))
+	for _, t := range m.tables {
+		list = append(list, t)
+	}
+	m.mu.RUnlock()
+
+	now := time.Now().UTC()
+	for _, t := range list {
+		t.mu.Lock()
+		t.stopAllTimersLocked()
+		t.seats = make([]*seatState, t.cfg.MaxSeats)
+		t.dealerSeat = -1
+		t.sbSeat = -1
+		t.bbSeat = -1
+		t.actionSeat = -1
+		t.handNumber = 0
+		t.handActive = false
+		t.settling = false
+		t.street = streetWaiting
+		t.deck = nil
+		t.rngSeed = ""
+		t.rngSeedHash = ""
+		t.lastCompletedSeed = ""
+		t.community = make([]card, 0, 5)
+		t.flopDealt = false
+		t.currentBet = decimal.Zero
+		t.minRaise = decimal.Zero
+		t.turnDeadline = time.Time{}
+		t.lastShowdown = nil
+		t.lastActivityAt = now
+		t.idleSince = now
+		recipients, views := m.snapshotViewsLocked(t)
+		tableID := t.cfg.ID
+		t.mu.Unlock()
+		m.broadcastViews(tableID, recipients, views)
+	}
+	m.notifyLobbyChanged("system_reset")
+}
+
 func (m *Manager) ReloadTable(ctx context.Context, tableID int64) error {
 	if m.pool == nil {
 		return ErrTableNotFound
@@ -575,7 +631,7 @@ func (m *Manager) ReloadTable(ctx context.Context, tableID int64) error {
 	row := m.pool.QueryRow(ctx, `
 		SELECT id, name, max_seats, small_blind::text, big_blind::text,
 		       min_buy_in::text, max_buy_in::text, rake_pct::text, rake_cap::text,
-		       turn_seconds, time_bank_seconds, is_active
+		       turn_seconds, time_bank_seconds, is_active, is_free_game
 		FROM poker_tables
 		WHERE id = $1
 	`, tableID)
@@ -847,6 +903,14 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 		t.mu.Unlock()
 		return TableView{}, ErrTableInactive
 	}
+	isFreeGame := t.cfg.IsFreeGame
+	if !isFreeGame && buyIn.LessThan(db.HardMinStakeTON) {
+		t.mu.Unlock()
+		return TableView{}, ErrMinStake
+	}
+	if isFreeGame {
+		houseVirtual = true
+	}
 	if seatIndex < 0 || seatIndex >= t.cfg.MaxSeats {
 		t.mu.Unlock()
 		return TableView{}, ErrInvalidSeat
@@ -873,10 +937,11 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 	username := fallbackUsername
 	displayName := fallbackUsername
 	isBot := forceBot
+	isTest := false
 
 	if m.pool != nil {
 		var err error
-		username, displayName, isBot, err = m.persistSit(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, houseVirtual)
+		username, displayName, isBot, isTest, err = m.persistSit(ctx, tableID, userID, seatIndex, buyIn, autoTopUp, houseVirtual)
 		if err != nil {
 			return TableView{}, err
 		}
@@ -922,6 +987,7 @@ func (m *Manager) sitInternal(ctx context.Context, tableID int64, userID int64, 
 		username:          username,
 		displayName:       displayName,
 		isBot:             isBot,
+		isTest:            isTest,
 		clientIP:          storedIP,
 		lockedBuyIn:       memLockedBuyIn,
 		stack:             buyIn,
@@ -1052,6 +1118,7 @@ func (m *Manager) Rebuy(ctx context.Context, tableID int64, userID int64, amount
 		t.mu.Unlock()
 		return TableView{}, ErrTableBusy
 	}
+	isFreeGame := t.cfg.IsFreeGame
 	projected := seat.stack.Add(seat.pendingRebuy).Add(amount)
 	if projected.LessThan(t.cfg.MinBuyIn) || projected.GreaterThan(t.cfg.MaxBuyIn) {
 		t.mu.Unlock()
@@ -1060,7 +1127,7 @@ func (m *Manager) Rebuy(ctx context.Context, tableID int64, userID int64, amount
 	t.mu.Unlock()
 
 	if m.pool != nil {
-		if err := m.persistRebuy(ctx, tableID, userID, amount); err != nil {
+		if err := m.persistRebuy(ctx, tableID, userID, amount, isFreeGame); err != nil {
 			return TableView{}, err
 		}
 	}
@@ -1071,7 +1138,9 @@ func (m *Manager) Rebuy(ctx context.Context, tableID int64, userID int64, amount
 		t.mu.Unlock()
 		return TableView{}, ErrNotSeated
 	}
-	seat.lockedBuyIn = seat.lockedBuyIn.Add(amount)
+	if !isFreeGame {
+		seat.lockedBuyIn = seat.lockedBuyIn.Add(amount)
+	}
 	if t.handActive && seat.inHand {
 		seat.pendingRebuy = seat.pendingRebuy.Add(amount)
 	} else {
@@ -1204,7 +1273,7 @@ func (m *Manager) processCompletedHand(t *table, ch *completedHand) {
 			continue
 		}
 		if m.pool != nil {
-			if err := m.persistRebuy(ctx, ch.tableID, task.userID, task.amount); err != nil {
+			if err := m.persistRebuy(ctx, ch.tableID, task.userID, task.amount, ch.isFreeGame); err != nil {
 				if !errors.Is(err, wallet.ErrInsufficientBalance) {
 					m.logger.Warn("poker_auto_top_up_failed", "table_id", ch.tableID, "user_id", task.userID, "error", err)
 				}
@@ -1213,7 +1282,9 @@ func (m *Manager) processCompletedHand(t *table, ch *completedHand) {
 		}
 		t.mu.Lock()
 		if cur := t.seatByUserIDLocked(task.userID); cur != nil && !cur.pendingStand {
-			cur.lockedBuyIn = cur.lockedBuyIn.Add(task.amount)
+			if !ch.isFreeGame {
+				cur.lockedBuyIn = cur.lockedBuyIn.Add(task.amount)
+			}
 			cur.stack = cur.stack.Add(task.amount)
 		}
 		t.mu.Unlock()
@@ -1228,20 +1299,46 @@ func (m *Manager) processCompletedHand(t *table, ch *completedHand) {
 	}
 	t.mu.Unlock()
 
+	shareCardsByUser := make(map[int64][2]string)
+	if !ch.isFreeGame && m.pool != nil {
+		m.mu.RLock()
+		creator := m.shareCardCreator
+		m.mu.RUnlock()
+		if creator != nil {
+			minWin := db.GetStoryShareMinPokerWinTON(ctx, m.pool)
+			for _, p := range ch.players {
+				if p.isBot || p.isTest || p.payoutAmount.LessThan(minWin) || !p.payoutAmount.GreaterThan(p.betAmount) {
+					continue
+				}
+				if u, b, shareErr := creator(ctx, p.userID, "", "poker", p.payoutAmount, false); shareErr != nil {
+					m.logger.Error("poker_create_share_card_failed", "table_id", ch.tableID, "user_id", p.userID, "error", shareErr)
+				} else {
+					shareCardsByUser[p.userID] = [2]string{u, b}
+				}
+			}
+		}
+	}
+
 	broadcaster := m.getBroadcaster()
 	if broadcaster != nil {
 		for _, uid := range recipients {
-			broadcaster.SendToUser(uid, HandFinishedMessage{
+			msg := HandFinishedMessage{
 				Type:        "poker_hand_finished",
 				TableID:     ch.tableID,
 				HandNumber:  ch.handNumber,
 				PotTotal:    formatMoney(ch.potTotal),
 				RakeAmount:  formatMoney(ch.rakeAmount),
+				IsFreeGame:  ch.isFreeGame,
 				RNGSeedHash: ch.rngSeedHash,
 				RNGSeed:     ch.rngSeed,
 				Showdown:    cloneShowdown(ch.showdown),
 				State:       views[uid],
-			})
+			}
+			if card, ok := shareCardsByUser[uid]; ok {
+				msg.ShareCardURL = card[0]
+				msg.ShareBotLink = card[1]
+			}
+			broadcaster.SendToUser(uid, msg)
 		}
 	}
 	m.broadcastViews(ch.tableID, recipients, views)
@@ -1342,71 +1439,81 @@ func (m *Manager) onNextHandTimer(tableID int64, expectedGen uint64) {
 	m.handleOutcome(t, out, recipients, views, turnView)
 }
 
-func (m *Manager) persistSit(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool, houseVirtual bool) (string, string, bool, error) {
+func (m *Manager) persistSit(ctx context.Context, tableID int64, userID int64, seatIndex int, buyIn decimal.Decimal, autoTopUp bool, houseVirtual bool) (string, string, bool, bool, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
-		return "", "", false, fmt.Errorf("begin poker sit tx: %w", err)
+		return "", "", false, false, fmt.Errorf("begin poker sit tx: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
 
 	var (
-		isActive bool
-		maxSeats int
-		minStr   string
-		maxStr   string
+		isActive   bool
+		isFreeGame bool
+		maxSeats   int
+		minStr     string
+		maxStr     string
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT is_active, max_seats, min_buy_in::text, max_buy_in::text
+		SELECT is_active, is_free_game, max_seats, min_buy_in::text, max_buy_in::text
 		FROM poker_tables
 		WHERE id = $1
 		FOR SHARE
-	`, tableID).Scan(&isActive, &maxSeats, &minStr, &maxStr)
+	`, tableID).Scan(&isActive, &isFreeGame, &maxSeats, &minStr, &maxStr)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", false, ErrTableNotFound
+		return "", "", false, false, ErrTableNotFound
 	}
 	if err != nil {
-		return "", "", false, fmt.Errorf("lock poker table for sit: %w", err)
+		return "", "", false, false, fmt.Errorf("lock poker table for sit: %w", err)
 	}
 	if !isActive {
-		return "", "", false, ErrTableInactive
+		return "", "", false, false, ErrTableInactive
 	}
 	if seatIndex < 0 || seatIndex >= maxSeats {
-		return "", "", false, ErrInvalidSeat
+		return "", "", false, false, ErrInvalidSeat
+	}
+
+	systemMin := db.GetMinStakeTON(ctx, tx)
+	if !isFreeGame && buyIn.LessThan(systemMin) {
+		return "", "", false, false, ErrMinStake
 	}
 
 	minBuyIn, err := decimal.NewFromString(minStr)
 	if err != nil {
-		return "", "", false, fmt.Errorf("parse min_buy_in: %w", err)
+		return "", "", false, false, fmt.Errorf("parse min_buy_in: %w", err)
+	}
+	if !isFreeGame && minBuyIn.LessThan(systemMin) {
+		minBuyIn = systemMin
 	}
 	maxBuyIn, err := decimal.NewFromString(maxStr)
 	if err != nil {
-		return "", "", false, fmt.Errorf("parse max_buy_in: %w", err)
+		return "", "", false, false, fmt.Errorf("parse max_buy_in: %w", err)
 	}
 	if buyIn.LessThan(minBuyIn) || buyIn.GreaterThan(maxBuyIn) {
-		return "", "", false, ErrInvalidBuyIn
+		return "", "", false, false, ErrInvalidBuyIn
 	}
 
 	var (
 		username    string
 		displayName string
 		isBot       bool
+		isTest      bool
 	)
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(username, ''), COALESCE(display_name, ''), is_bot
+		SELECT COALESCE(username, ''), COALESCE(display_name, ''), is_bot, is_test
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&username, &displayName, &isBot); err != nil {
-		return "", "", false, fmt.Errorf("query poker seat user: %w", err)
+	`, userID).Scan(&username, &displayName, &isBot, &isTest); err != nil {
+		return "", "", false, false, fmt.Errorf("query poker seat user: %w", err)
 	}
 
 	lockedBuyIn := buyIn
-	if houseVirtual {
+	if houseVirtual || isFreeGame {
 		lockedBuyIn = decimal.Zero
 	} else {
 		if err := m.walletService.LockStakeTx(ctx, tx, userID, buyIn, tableID); err != nil {
-			return "", "", false, err
+			return "", "", false, false, err
 		}
 	}
 
@@ -1417,17 +1524,17 @@ func (m *Manager) persistSit(ctx context.Context, tableID int64, userID int64, s
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			if pgErr.ConstraintName == "poker_table_seats_table_id_user_id_key" {
-				return "", "", false, ErrAlreadySeated
+				return "", "", false, false, ErrAlreadySeated
 			}
-			return "", "", false, ErrSeatOccupied
+			return "", "", false, false, ErrSeatOccupied
 		}
-		return "", "", false, fmt.Errorf("insert poker seat: %w", err)
+		return "", "", false, false, fmt.Errorf("insert poker seat: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return "", "", false, fmt.Errorf("commit poker sit tx: %w", err)
+		return "", "", false, false, fmt.Errorf("commit poker sit tx: %w", err)
 	}
-	return username, displayName, isBot, nil
+	return username, displayName, isBot, isTest, nil
 }
 
 func (m *Manager) rollbackOrphanedSeat(ctx context.Context, tableID int64, userID int64, locked decimal.Decimal) {
@@ -1483,7 +1590,7 @@ func (m *Manager) cashOutSeat(ctx context.Context, tableID int64, userID int64, 
 	return nil
 }
 
-func (m *Manager) persistRebuy(ctx context.Context, tableID int64, userID int64, amount decimal.Decimal) error {
+func (m *Manager) persistRebuy(ctx context.Context, tableID int64, userID int64, amount decimal.Decimal, isFreeGame bool) error {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin poker rebuy tx: %w", err)
@@ -1522,17 +1629,27 @@ func (m *Manager) persistRebuy(ctx context.Context, tableID int64, userID int64,
 		return ErrInvalidRebuy
 	}
 
-	if err := m.walletService.LockStakeTx(ctx, tx, userID, amount, tableID); err != nil {
-		return err
-	}
+	if isFreeGame {
+		if _, err := tx.Exec(ctx, `
+			UPDATE poker_table_seats
+			SET stack = stack + $1
+			WHERE table_id = $2 AND user_id = $3
+		`, formatMoney(amount), tableID, userID); err != nil {
+			return fmt.Errorf("update free poker seat rebuy: %w", err)
+		}
+	} else {
+		if err := m.walletService.LockStakeTx(ctx, tx, userID, amount, tableID); err != nil {
+			return err
+		}
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE poker_table_seats
-		SET locked_buy_in = locked_buy_in + $1,
-		    stack = stack + $1
-		WHERE table_id = $2 AND user_id = $3
-	`, formatMoney(amount), tableID, userID); err != nil {
-		return fmt.Errorf("update poker seat rebuy: %w", err)
+		if _, err := tx.Exec(ctx, `
+			UPDATE poker_table_seats
+			SET locked_buy_in = locked_buy_in + $1,
+			    stack = stack + $1
+			WHERE table_id = $2 AND user_id = $3
+		`, formatMoney(amount), tableID, userID); err != nil {
+			return fmt.Errorf("update poker seat rebuy: %w", err)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -1552,26 +1669,39 @@ func (m *Manager) persistCompletedHand(ctx context.Context, ch *completedHand) e
 
 	hasHuman := false
 	hasBot := false
+	hasTest := false
+	playerIDs := make([]int64, 0, len(ch.players))
 	for _, p := range ch.players {
+		playerIDs = append(playerIDs, p.userID)
 		if p.isBot {
 			hasBot = true
 		} else {
 			hasHuman = true
 		}
+		if p.isTest {
+			hasTest = true
+		}
+	}
+	if !hasTest && len(playerIDs) > 0 {
+		var dbHasTest bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ANY($1) AND is_test = TRUE)`, playerIDs).Scan(&dbHasTest); err != nil {
+			return fmt.Errorf("check poker hand test users: %w", err)
+		}
+		hasTest = dbHasTest
 	}
 	isBotOnly := !hasHuman
 
 	rakeToStore := ch.rakeAmount
-	if isBotOnly {
+	if isBotOnly || ch.isFreeGame {
 		rakeToStore = decimal.Zero
 	}
 
 	var handID int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO poker_hands (table_id, hand_number, pot_total, rake_amount, is_bot_only, rng_seed_hash, summary_json)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO poker_hands (table_id, hand_number, pot_total, rake_amount, is_bot_only, is_free_hand, is_test_hand, rng_seed_hash, summary_json)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id
-	`, ch.tableID, ch.handNumber, formatMoney(ch.potTotal), formatMoney(rakeToStore), isBotOnly, ch.rngSeedHash, ch.summaryJSON).Scan(&handID); err != nil {
+	`, ch.tableID, ch.handNumber, formatMoney(ch.potTotal), formatMoney(rakeToStore), isBotOnly, ch.isFreeGame, hasTest, ch.rngSeedHash, ch.summaryJSON).Scan(&handID); err != nil {
 		return fmt.Errorf("insert poker hand: %w", err)
 	}
 
@@ -1600,7 +1730,7 @@ func (m *Manager) persistCompletedHand(ctx context.Context, ch *completedHand) e
 		})
 	}
 
-	if !isBotOnly && ch.rakeAmount.GreaterThan(decimal.Zero) {
+	if !isBotOnly && !ch.isFreeGame && ch.rakeAmount.GreaterThan(decimal.Zero) {
 		for _, p := range ch.players {
 			if p.isBot || !p.betAmount.GreaterThan(decimal.Zero) {
 				continue
@@ -1615,7 +1745,7 @@ func (m *Manager) persistCompletedHand(ctx context.Context, ch *completedHand) e
 		return fmt.Errorf("commit poker hand tx: %w", err)
 	}
 
-	if hasHuman && hasBot {
+	if hasHuman && hasBot && !hasTest && !ch.isFreeGame {
 		m.mu.RLock()
 		settler := m.houseHandSettler
 		m.mu.RUnlock()
@@ -1636,7 +1766,7 @@ func (m *Manager) restoreTableState(ctx context.Context, t *table) error {
 
 	rows, err := m.pool.Query(ctx, `
 		SELECT pts.seat_index, pts.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''),
-		       u.is_bot, pts.locked_buy_in::text, pts.stack::text, pts.is_sitting_out, pts.auto_top_up
+		       u.is_bot, u.is_test, pts.locked_buy_in::text, pts.stack::text, pts.is_sitting_out, pts.auto_top_up
 		FROM poker_table_seats pts
 		JOIN users u ON u.id = pts.user_id
 		WHERE pts.table_id = $1
@@ -1657,12 +1787,13 @@ func (m *Manager) restoreTableState(ctx context.Context, t *table) error {
 			username    string
 			displayName string
 			isBot       bool
+			isTest      bool
 			lockedStr   string
 			stackStr    string
 			sittingOut  bool
 			autoTopUp   bool
 		)
-		if err := rows.Scan(&seatIdx, &userID, &username, &displayName, &isBot, &lockedStr, &stackStr, &sittingOut, &autoTopUp); err != nil {
+		if err := rows.Scan(&seatIdx, &userID, &username, &displayName, &isBot, &isTest, &lockedStr, &stackStr, &sittingOut, &autoTopUp); err != nil {
 			return fmt.Errorf("scan restored poker seat: %w", err)
 		}
 		if seatIdx < 0 || seatIdx >= t.cfg.MaxSeats {
@@ -1682,6 +1813,7 @@ func (m *Manager) restoreTableState(ctx context.Context, t *table) error {
 			username:          username,
 			displayName:       displayName,
 			isBot:             isBot,
+			isTest:            isTest,
 			lockedBuyIn:       locked,
 			stack:             stack,
 			isSittingOut:      sittingOut,
@@ -1815,6 +1947,7 @@ func scanTableConfig(scanner interface{ Scan(dest ...any) error }) (TableConfig,
 		&cfg.TurnSeconds,
 		&cfg.TimeBankSeconds,
 		&cfg.IsActive,
+		&cfg.IsFreeGame,
 	); err != nil {
 		return TableConfig{}, err
 	}

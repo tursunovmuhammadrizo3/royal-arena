@@ -417,3 +417,20 @@ func TestNormalizeTimeControlAndNetPayout(t *testing.T) {
 		t.Fatalf("unexpected pot/net: %s / %s", pot, net)
 	}
 }
+
+func TestEngineMinStakeAndTableTakenErrorMappings(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := NewHandler(NewMatchManager(nil, nil, Config{AppEnv: config.EnvProd}, logger), logger)
+
+	recMin := httptest.NewRecorder()
+	h.handleError(recMin, "min_stake_test", ErrMinStake)
+	if recMin.Code != 400 || !strings.Contains(recMin.Body.String(), "Minimal stavka 0.1 TON") {
+		t.Fatalf("expected 400 Minimal stavka 0.1 TON, got code=%d body=%s", recMin.Code, recMin.Body.String())
+	}
+
+	recTaken := httptest.NewRecorder()
+	h.handleError(recTaken, "table_taken_test", ErrTableTaken)
+	if recTaken.Code != 409 {
+		t.Fatalf("expected 409 for ErrTableTaken, got code=%d body=%s", recTaken.Code, recTaken.Body.String())
+	}
+}

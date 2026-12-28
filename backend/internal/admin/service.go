@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/tournament"
 	"pvp-platform/backend/internal/wallet"
 )
@@ -33,6 +34,7 @@ const (
 	maxTournamentRunes   = 128
 	minRejectReasonRunes = 3
 	maxRejectReasonLen   = 500
+	resetConfirmPhrase   = "RESET_CLUB"
 	telemetryTimeout     = 5 * time.Second
 	payoutTimeout        = 30 * time.Second
 )
@@ -40,6 +42,7 @@ const (
 var (
 	ErrInvalidSetting           = errors.New("invalid setting key or value")
 	ErrInvalidGameUpdate        = errors.New("invalid game configuration")
+	ErrMinStake                 = errors.New("Minimal stavka 0.1 TON")
 	ErrGameNotFound             = errors.New("game not found")
 	ErrGameInactive             = errors.New("game is inactive or not found")
 	ErrInvalidTournament        = errors.New("invalid tournament parameters")
@@ -52,6 +55,7 @@ var (
 	ErrInvalidStatusFilter      = errors.New("invalid withdrawal status filter")
 	ErrInvalidRejectReason      = errors.New("Rad etish sababi kamida 3 ta belgidan iborat bo'lishi kerak")
 	ErrInvalidUserType          = errors.New("invalid user_type filter")
+	ErrInvalidResetConfirmation = errors.New("tasdiqlash matni RESET_CLUB bo'lishi kerak")
 	ErrInsufficientHotWallet    = errors.New("Hot hamyonda mablag' yetarli emas")
 	ErrHotWalletUnavailable     = errors.New("Hot hamyon sozlanmagan")
 	ErrWithdrawalBroadcast      = errors.New("TON tranzaksiyasini yuborishda xatolik yuz berdi")
@@ -65,12 +69,17 @@ var (
 	allowedSettingKeys = []string{
 		"min_deposit",
 		"min_withdraw",
+		"min_stake_ton",
+		"human_matchmaking_wait_min_sec",
+		"human_matchmaking_wait_max_sec",
 		"referral_pct",
 		"cashback_pct",
 		"auto_withdraw_limit",
 		"hot_wallet_max_balance",
 		"bots_enabled",
 		"bots_target_online",
+		"bots_min_online_night",
+		"bots_max_online_peak",
 		"bots_giveback_share_pct",
 		"bots_max_single_giveback_share_pct",
 		"bots_max_giveback_per_user_24h",
@@ -78,6 +87,10 @@ var (
 		"bots_max_1v1_stake",
 		"bots_max_poker_bb",
 		"bots_ambient_live_matches",
+		"bots_shark_max_apex_wins",
+		"bots_shark_max_net_profit",
+		"free_daily_games_limit",
+		"story_share_min_poker_win_ton",
 	}
 
 	pctSettingKeys = []string{
@@ -88,9 +101,15 @@ var (
 	}
 
 	intSettingKeys = []string{
+		"human_matchmaking_wait_min_sec",
+		"human_matchmaking_wait_max_sec",
 		"bots_target_online",
+		"bots_min_online_night",
+		"bots_max_online_peak",
 		"bots_max_giveback_per_user_24h",
 		"bots_ambient_live_matches",
+		"bots_shark_max_apex_wins",
+		"free_daily_games_limit",
 	}
 
 	allowedWithdrawStatuses = []string{
@@ -143,6 +162,21 @@ type BotRuntimeController interface {
 	RecoverNow(ctx context.Context) (BotRecoveryResult, error)
 }
 
+type SystemResetController interface {
+	PauseAndClearRuntime()
+	ResumeAfterReset()
+}
+
+type ResetSystemDataInput struct {
+	Confirm           string `json:"confirm"`
+	ResetRealBalances bool   `json:"reset_real_balances"`
+}
+
+type ResetSystemDataResult struct {
+	Reset             bool `json:"reset"`
+	ResetRealBalances bool `json:"reset_real_balances"`
+}
+
 type Service struct {
 	pool              *pgxpool.Pool
 	walletService     *wallet.Service
@@ -152,6 +186,7 @@ type Service struct {
 	withdrawalSender  WithdrawalPayoutSender
 	botSyncer         BotSyncer
 	botRuntime        BotRuntimeController
+	resetController   SystemResetController
 	appEnv            string
 	logger            *slog.Logger
 }
@@ -266,6 +301,7 @@ type AdminUserRow struct {
 	Username       string    `json:"username"`
 	Role           string    `json:"role"`
 	IsBlocked      bool      `json:"is_blocked"`
+	IsTest         bool      `json:"is_test"`
 	ReferrerID     *int64    `json:"referrer_id,omitempty"`
 	TelegramID     string    `json:"telegram_id,omitempty"`
 	Email          string    `json:"email,omitempty"`
@@ -293,6 +329,7 @@ type WithdrawalRow struct {
 	ID              int64     `json:"id"`
 	UserID          int64     `json:"user_id"`
 	Username        string    `json:"username"`
+	IsTest          bool      `json:"is_test"`
 	Direction       string    `json:"direction"`
 	TxHash          string    `json:"tx_hash,omitempty"`
 	WalletAddress   string    `json:"wallet_address"`
@@ -344,6 +381,10 @@ func (s *Service) SetBotRuntime(runtime BotRuntimeController) {
 	s.botRuntime = runtime
 }
 
+func (s *Service) SetResetController(controller SystemResetController) {
+	s.resetController = controller
+}
+
 func (s *Service) SetLogger(logger *slog.Logger) {
 	if logger != nil {
 		s.logger = logger
@@ -364,14 +405,14 @@ func (s *Service) GetDashboard(ctx context.Context) (DashboardStats, error) {
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM users WHERE is_bot = FALSE),
-			(SELECT COALESCE(SUM(ct.amount), 0)::text FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'in' AND ct.status = 'confirmed' AND u.is_bot = FALSE),
-			(SELECT COALESCE(SUM(ct.amount), 0)::text FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'withdraw' AND ct.status = 'completed' AND u.is_bot = FALSE),
-			(SELECT COALESCE(SUM(t.amount), 0)::text FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.type = 'commission' AND t.status = 'completed' AND u.is_bot = FALSE),
-			(SELECT COALESCE(SUM(rake_amount), 0)::text FROM poker_hands WHERE is_bot_only = FALSE),
-			(SELECT COUNT(*) FROM matches WHERE status = 'active' AND is_bot_only = FALSE),
-			(SELECT COUNT(*) FROM poker_table_seats pts JOIN users u ON u.id = pts.user_id WHERE u.is_bot = FALSE),
-			(SELECT COUNT(*) FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'withdraw' AND ct.status = 'manual_review' AND u.is_bot = FALSE),
+			(SELECT COUNT(*) FROM users WHERE is_bot = FALSE AND is_test = FALSE),
+			(SELECT COALESCE(SUM(ct.amount), 0)::text FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'in' AND ct.status = 'confirmed' AND u.is_bot = FALSE AND u.is_test = FALSE),
+			(SELECT COALESCE(SUM(ct.amount), 0)::text FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'withdraw' AND ct.status = 'completed' AND u.is_bot = FALSE AND u.is_test = FALSE),
+			(SELECT COALESCE(SUM(t.amount), 0)::text FROM transactions t JOIN users u ON u.id = t.user_id LEFT JOIN matches m ON m.id = t.reference_id WHERE t.type = 'commission' AND t.status = 'completed' AND u.is_bot = FALSE AND u.is_test = FALSE AND COALESCE(m.is_test_match, FALSE) = FALSE),
+			(SELECT COALESCE(SUM(rake_amount), 0)::text FROM poker_hands WHERE is_bot_only = FALSE AND is_free_hand = FALSE AND is_test_hand = FALSE),
+			(SELECT COUNT(*) FROM matches WHERE status = 'active' AND is_bot_only = FALSE AND is_free_game = FALSE AND is_test_match = FALSE),
+			(SELECT COUNT(*) FROM poker_table_seats pts JOIN poker_tables pt ON pt.id = pts.table_id JOIN users u ON u.id = pts.user_id WHERE pt.is_free_game = FALSE AND u.is_bot = FALSE AND u.is_test = FALSE),
+			(SELECT COUNT(*) FROM crypto_transfers ct JOIN users u ON u.id = ct.user_id WHERE ct.direction = 'withdraw' AND ct.status = 'manual_review' AND u.is_bot = FALSE AND u.is_test = FALSE),
 			COALESCE((SELECT locked_house_profit::text FROM bot_pool_state WHERE id = 1), '0'),
 			COALESCE((SELECT available_giveback_pool::text FROM bot_pool_state WHERE id = 1), '0'),
 			COALESCE((SELECT reserved_giveback_pool::text FROM bot_pool_state WHERE id = 1), '0'),
@@ -479,6 +520,7 @@ const pokerTableSelectQuery = `
 		       COUNT(*) AS hand_count,
 		       COALESCE(SUM(rake_amount), 0) AS rake_earned
 		FROM poker_hands
+		WHERE is_bot_only = FALSE AND is_free_hand = FALSE AND is_test_hand = FALSE
 		GROUP BY table_id
 	) h ON h.table_id = pt.id
 `
@@ -851,6 +893,9 @@ func (s *Service) UpdateGame(ctx context.Context, gameID int16, input UpdateGame
 		if !ok {
 			return GameConfig{}, ErrInvalidGameUpdate
 		}
+		if parsed.LessThan(db.HardMinStakeTON) {
+			return GameConfig{}, ErrMinStake
+		}
 		minStake = parsed
 	}
 	if input.MaxStake != nil {
@@ -895,7 +940,7 @@ func (s *Service) CreateTournament(ctx context.Context, input CreateTournamentIn
 		return tournament.Tournament{}, ErrInvalidTournament
 	}
 
-	entryFee, ok := parsePositiveMoneyString(input.EntryFee)
+	entryFee, ok := parseNonNegativeMoneyString(input.EntryFee)
 	if !ok {
 		return tournament.Tournament{}, ErrInvalidTournament
 	}
@@ -972,7 +1017,7 @@ func (s *Service) ListUsers(ctx context.Context, rawQuery string, userType strin
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, COALESCE(u.username, ''), u.role, u.is_blocked, u.referrer_id,
+		SELECT u.id, COALESCE(u.username, ''), u.role, u.is_blocked, u.is_test, u.referrer_id,
 		       COALESCE(uit.provider_uid, ''), COALESCE(uie.provider_uid, ''),
 		       COALESCE(w.balance, 0)::text, COALESCE(w.locked_balance, 0)::text,
 		       COALESCE(w.wager_remaining, 0)::text, u.created_at
@@ -1014,6 +1059,7 @@ func (s *Service) ListUsers(ctx context.Context, rawQuery string, userType strin
 			&row.Username,
 			&row.Role,
 			&row.IsBlocked,
+			&row.IsTest,
 			&row.ReferrerID,
 			&row.TelegramID,
 			&row.Email,
@@ -1063,6 +1109,116 @@ func (s *Service) SetUserBlocked(ctx context.Context, adminUserID int64, targetU
 	return nil
 }
 
+func (s *Service) SetUserTestFlag(ctx context.Context, targetUserID int64, isTest bool) error {
+	tag, err := s.pool.Exec(ctx, "UPDATE users SET is_test = $1 WHERE id = $2", isTest, targetUserID)
+	if err != nil {
+		return fmt.Errorf("update user test flag: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
+func (s *Service) ResetSystemData(ctx context.Context, input ResetSystemDataInput) (ResetSystemDataResult, error) {
+	if input.Confirm != resetConfirmPhrase {
+		return ResetSystemDataResult{}, ErrInvalidResetConfirmation
+	}
+	if s.resetController != nil {
+		s.resetController.PauseAndClearRuntime()
+		defer s.resetController.ResumeAfterReset()
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ResetSystemDataResult{}, fmt.Errorf("begin reset data tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	deleteStatements := []string{
+		`DELETE FROM bot_house_ledger`,
+		`DELETE FROM bot_pair_cooldowns`,
+		`DELETE FROM human_bot_profile`,
+		`DELETE FROM poker_hand_players`,
+		`DELETE FROM poker_hands`,
+		`DELETE FROM poker_table_seats`,
+		`DELETE FROM match_players`,
+		`DELETE FROM matches`,
+		`DELETE FROM tournament_participants`,
+		`DELETE FROM tournaments WHERE status IN ('finished', 'canceled')`,
+		`UPDATE tournaments SET status = 'scheduled', prize_pool = 0, bracket_data = '{"players":[]}'::jsonb WHERE status IN ('scheduled', 'active')`,
+		`DELETE FROM transactions`,
+		`DELETE FROM crypto_transfers`,
+		`DELETE FROM cashback_logs`,
+		`DELETE FROM daily_quests`,
+		`DELETE FROM victory_share_cards`,
+	}
+	for _, stmt := range deleteStatements {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			return ResetSystemDataResult{}, fmt.Errorf("reset data step failed: %w", err)
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO bot_pool_state (
+			id, total_bot_wins, total_bot_losses, locked_house_profit,
+			available_giveback_pool, reserved_giveback_pool, recovery_debt, updated_at
+		)
+		VALUES (1, 0, 0, 0, 0, 0, 0, NOW())
+		ON CONFLICT (id) DO UPDATE SET
+			total_bot_wins = 0,
+			total_bot_losses = 0,
+			locked_house_profit = 0,
+			available_giveback_pool = 0,
+			reserved_giveback_pool = 0,
+			recovery_debt = 0,
+			updated_at = NOW()
+	`); err != nil {
+		return ResetSystemDataResult{}, fmt.Errorf("reset bot_pool_state: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE wallets w
+		SET balance = 0, locked_balance = 0, wager_remaining = 0, updated_at = NOW()
+		FROM users u
+		WHERE u.id = w.user_id AND u.is_test = TRUE
+	`); err != nil {
+		return ResetSystemDataResult{}, fmt.Errorf("reset test wallets: %w", err)
+	}
+
+	if input.ResetRealBalances {
+		if _, err := tx.Exec(ctx, `
+			UPDATE wallets w
+			SET balance = 0, locked_balance = 0, wager_remaining = 0, updated_at = NOW()
+			FROM users u
+			WHERE u.id = w.user_id AND u.is_bot = FALSE AND u.role <> 'admin'
+		`); err != nil {
+			return ResetSystemDataResult{}, fmt.Errorf("reset real wallets: %w", err)
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			UPDATE wallets w
+			SET balance = w.balance + w.locked_balance, locked_balance = 0, updated_at = NOW()
+			FROM users u
+			WHERE u.id = w.user_id AND u.is_bot = FALSE AND u.is_test = FALSE AND w.locked_balance > 0
+		`); err != nil {
+			return ResetSystemDataResult{}, fmt.Errorf("release real locked wallets: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ResetSystemDataResult{}, fmt.Errorf("commit reset data tx: %w", err)
+	}
+
+	s.logger.Warn("admin_system_data_reset", "reset_real_balances", input.ResetRealBalances)
+	return ResetSystemDataResult{
+		Reset:             true,
+		ResetRealBalances: input.ResetRealBalances,
+	}, nil
+}
+
 func (s *Service) AdjustUserBalance(ctx context.Context, targetUserID int64, input AdjustUserBalanceInput) (wallet.AdminBalanceResult, error) {
 	if targetUserID <= 0 {
 		return wallet.AdminBalanceResult{}, ErrUserNotFound
@@ -1084,7 +1240,7 @@ func (s *Service) ListWithdrawals(ctx context.Context, rawStatus string) ([]With
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT ct.id, ct.user_id, COALESCE(u.username, ''), ct.direction,
+		SELECT ct.id, ct.user_id, COALESCE(u.username, ''), u.is_test, ct.direction,
 		       COALESCE(ct.tx_hash, ''), ct.wallet_address, COALESCE(ct.memo, ''),
 		       ct.amount::text, ct.status, COALESCE(ct.error_message, ''),
 		       COALESCE(ct.rejection_reason, ''), ct.created_at, ct.updated_at
@@ -1108,6 +1264,7 @@ func (s *Service) ListWithdrawals(ctx context.Context, rawStatus string) ([]With
 			&row.ID,
 			&row.UserID,
 			&row.Username,
+			&row.IsTest,
 			&row.Direction,
 			&row.TxHash,
 			&row.WalletAddress,
@@ -1351,6 +1508,9 @@ func validatePokerTableParams(params pokerTableParams) error {
 	if !isPositiveMoney(params.minBuyIn) || !isPositiveMoney(params.maxBuyIn) {
 		return ErrInvalidPokerTable
 	}
+	if params.minBuyIn.LessThan(db.HardMinStakeTON) {
+		return ErrMinStake
+	}
 	if params.minBuyIn.LessThan(params.bigBlind) || params.maxBuyIn.LessThan(params.minBuyIn) {
 		return ErrInvalidPokerTable
 	}
@@ -1403,12 +1563,23 @@ func validateSettingValue(key string, rawValue string) (string, error) {
 	if !isNonNegativeMoney(parsed) {
 		return "", ErrInvalidSetting
 	}
+	if key == "min_stake_ton" && parsed.LessThan(db.HardMinStakeTON) {
+		return "", ErrMinStake
+	}
 	return parsed.StringFixed(moneyScale), nil
 }
 
 func parsePositiveMoneyString(raw string) (decimal.Decimal, bool) {
 	parsed, err := decimal.NewFromString(strings.TrimSpace(raw))
 	if err != nil || !isPositiveMoney(parsed) {
+		return decimal.Zero, false
+	}
+	return parsed, true
+}
+
+func parseNonNegativeMoneyString(raw string) (decimal.Decimal, bool) {
+	parsed, err := decimal.NewFromString(strings.TrimSpace(raw))
+	if err != nil || !isNonNegativeMoney(parsed) {
 		return decimal.Zero, false
 	}
 	return parsed, true

@@ -34,8 +34,12 @@
 
     <div class="strip-right">
       <div class="pot-pill num">
-        <span class="pot-label">{{ 'match.bank' | t }}</span>
-        <span class="pot-val">{{ netPotDisplay() }} TON</span>
+        @if (isFreeMatch()) {
+          <span class="pot-val">0 TON</span>
+        } @else {
+          <span class="pot-label">{{ 'match.bank' | t }}</span>
+          <span class="pot-val">{{ netPotDisplay() }} TON</span>
+        }
       </div>
 
       <button
@@ -198,12 +202,14 @@
     [finished]="finished"
     [myUserId]="myUserId()"
     [stakeRaw]="stakeRaw()"
+    [isFreeGame]="isFreeMatch()"
     [walletBalanceRaw]="session.balanceText()"
     [secondsLeft]="rematchSeconds()"
     [submitting]="rematchSubmitting()"
+    [rematchOffered]="rematchOffered()"
+    [incomingOfferFrom]="incomingRematchFrom()"
     (closed)="rematchOpen.set(false)"
-    (rematchClick)="requestRematch(false)"
-    (doubleClick)="requestRematch(true)"
+    (rematchClick)="requestRematch()"
     (lobbyClick)="backToLobby()"
   />
   }

@@ -10,18 +10,21 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import {
   ActiveMatchSummary,
   ActivityTicker,
   ApiService,
+  BottomSheetComponent,
   GameCode,
   GameCoverComponent,
   ItemsResponse,
   LiveMatchItem,
   PokerTableSummary,
+  QuickMatchResponse,
   TableSummary,
+  ToastService,
   TonPipe,
   Tournament,
   TranslatePipe,
@@ -30,6 +33,7 @@ import {
   formatNanoTon,
   parseNanoTon,
 } from '@shared';
+import { extractErrorCode, extractErrorMessage } from '../../core/errors';
 import { GameRouteSlug, routeSlugForGame } from '../../core/game-routes';
 import { SessionService } from '../../core/session.service';
 import { cleanHandle } from '../../core/social.utils';
@@ -96,12 +100,14 @@ const PROMO_BANNERS: readonly PromoBannerMeta[] = [
 @Component({
   selector: 'app-lobby',
   standalone: true,
-  imports: [CommonModule, RouterLink, GameCoverComponent, TonPipe, TranslatePipe],
+  imports: [CommonModule, RouterLink, BottomSheetComponent, GameCoverComponent, TonPipe, TranslatePipe],
   templateUrl: './lobby.component.html',
   styleUrl: './lobby.component.scss',
 })
 export class LobbyComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
+  private readonly router = inject(Router);
+  private readonly toast = inject(ToastService);
   private readonly telegram = inject(TelegramService);
   private readonly i18n = inject(TranslateService);
   readonly ws = inject(WsService);
@@ -129,6 +135,12 @@ export class LobbyComponent implements OnInit, OnDestroy {
   readonly tickers = signal<ActivityTicker[]>([]);
   readonly tickerIndex = signal<number>(0);
   readonly activeBannerIndex = signal<number>(0);
+  readonly freePickerOpen = signal<boolean>(false);
+  readonly startingFreeGame = signal<GameCode | null>(null);
+
+  readonly freePokerTable = computed(
+    () => this.pokerTables().find((table) => table.is_free_game) ?? null,
+  );
 
   readonly activeTicker = computed(() => {
     const items = this.tickers();
@@ -185,6 +197,76 @@ export class LobbyComponent implements OnInit, OnDestroy {
 
   onLightTap(): void {
     this.telegram.haptic('light');
+  }
+
+  openFreePicker(): void {
+    this.telegram.haptic('light');
+    this.freePickerOpen.set(true);
+  }
+
+  async launchFreeGame(code: GameCode): Promise<void> {
+    if (this.startingFreeGame()) {
+      return;
+    }
+    this.telegram.haptic('light');
+    if (code === 'poker') {
+      this.freePickerOpen.set(false);
+      const freeTable = this.freePokerTable();
+      if (freeTable) {
+        await this.router.navigate(['/poker', freeTable.id]);
+      } else {
+        await this.router.navigate(['/games', 'poker']);
+      }
+      return;
+    }
+
+    if (this.session.freeGamesRemaining() <= 0) {
+      this.freePickerOpen.set(false);
+      this.session.openFreeLimitSheet();
+      return;
+    }
+
+    this.startingFreeGame.set(code);
+    try {
+      const res = await firstValueFrom(
+        this.api.post<QuickMatchResponse>('/api/v1/matches/quick-match', {
+          game_code: code,
+          stake_amount: '0',
+          is_free_game: true,
+        }),
+      );
+      this.freePickerOpen.set(false);
+      this.telegram.haptic('success');
+      if (res.matched) {
+        this.session.activeMatch.set({
+          id: res.match_id,
+          game_code: res.game_code,
+          stake_amount: '0',
+          is_free_game: true,
+          status: res.status,
+          player_ids: res.player_ids,
+          current_turn: res.current_turn,
+          rng_seed_hash: res.rng_seed_hash,
+          created_at: res.created_at,
+        });
+        await Promise.all([this.session.refreshProfile(), this.session.refreshActiveMatches()]);
+        await this.router.navigate(['/match', res.match_id]);
+        return;
+      }
+      this.toast.success('Бесплатный стол создан! Ожидаем соперника.');
+      await Promise.all([this.session.refreshProfile(), this.session.refreshActiveMatches()]);
+      await this.router.navigate(['/games', routeSlugForGame(code)]);
+    } catch (err) {
+      if (extractErrorCode(err) === 'FREE_GAMES_LIMIT_REACHED') {
+        this.freePickerOpen.set(false);
+        this.session.openFreeLimitSheet();
+      } else {
+        this.telegram.haptic('error');
+        this.toast.error(extractErrorMessage(err, 'Не удалось начать бесплатную игру.'));
+      }
+    } finally {
+      this.startingFreeGame.set(null);
+    }
   }
 
   pauseCarousel(): void {
@@ -260,6 +342,7 @@ export class LobbyComponent implements OnInit, OnDestroy {
         firstValueFrom(this.api.get<ItemsResponse<LiveMatchItem>>('/api/v1/games/checkers/live')),
         firstValueFrom(this.api.get<ItemsResponse<LiveMatchItem>>('/api/v1/games/chess/live')),
         this.session.refreshActiveMatches(),
+        this.session.refreshProfile(),
       ]);
 
     if (pokerRes.status === 'fulfilled') {
@@ -269,7 +352,12 @@ export class LobbyComponent implements OnInit, OnDestroy {
       this.duelTables.set(duelRes.value.items ?? []);
     }
     if (tickerRes.status === 'fulfilled') {
-      this.tickers.set(tickerRes.value.items ?? []);
+      const minTickerNano = 100_000_000n;
+      this.tickers.set(
+        (tickerRes.value.items ?? []).filter(
+          (item) => (parseNanoTon(item.payout_amount) ?? 0n) >= minTickerNano,
+        ),
+      );
     }
     if (tournamentsRes.status === 'fulfilled') {
       const activeOrScheduled = (tournamentsRes.value.items ?? []).filter(

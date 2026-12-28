@@ -109,23 +109,43 @@
       } @else {
         <div class="items-stack">
           @for (table of filteredPokerTables(); track table.id) {
-            <article class="card poker-card">
+            <article class="card poker-card" [class.poker-card-free]="table.is_free_game" [class.poker-card-highlight]="table.is_free_game && hasZeroBalance()">
               <div class="poker-top">
                 <div class="poker-title-row">
-                  <h2 class="poker-name">{{ table.name }}</h2>
+                  <h2 class="poker-name">
+                    {{ table.is_free_game ? 'Тренировка (0 TON)' : table.name }}
+                  </h2>
                   <span class="pill pill-ton num">{{ table.max_seats }}-Max</span>
                 </div>
-                <span class="pill pill-emerald">{{ 'lobby.fair_badge' | t }}</span>
+                @if (table.is_free_game) {
+                  <span class="pill pill-emerald">0 TON · Виртуальные фишки</span>
+                } @else {
+                  <span class="pill pill-emerald">{{ 'lobby.fair_badge' | t }}</span>
+                }
               </div>
+
+              @if (table.is_free_game) {
+                <p class="free-poker-note">
+                  {{ hasZeroBalance() ? 'Баланс 0.00 TON — начните играть бесплатно прямо сейчас!' : 'Тренировочный стол на виртуальные фишки без риска для баланса.' }}
+                </p>
+              }
 
               <div class="poker-metrics">
                 <div class="metric-cell">
                   <span class="metric-lbl">{{ 'lobby.blinds' | t }}</span>
-                  <span class="metric-val num">{{ table.small_blind | ton }} / {{ table.big_blind | ton }} TON</span>
+                  @if (table.is_free_game) {
+                    <span class="metric-val num">{{ formatChips(table.small_blind) }} / {{ formatChips(table.big_blind) }} фишек</span>
+                  } @else {
+                    <span class="metric-val num">{{ table.small_blind | ton }} / {{ table.big_blind | ton }} TON</span>
+                  }
                 </div>
                 <div class="metric-cell">
                   <span class="metric-lbl">{{ 'lobby.buy_in' | t }}</span>
-                  <span class="metric-val num">{{ table.min_buy_in | ton }} – {{ table.max_buy_in | ton }} TON</span>
+                  @if (table.is_free_game) {
+                    <span class="metric-val num">{{ formatChips(table.min_buy_in) }} – {{ formatChips(table.max_buy_in) }} фишек</span>
+                  } @else {
+                    <span class="metric-val num">{{ table.min_buy_in | ton }} – {{ table.max_buy_in | ton }} TON</span>
+                  }
                 </div>
               </div>
 
@@ -146,7 +166,7 @@
                   [class.btn-primary]="table.occupied_seats < table.max_seats"
                   [class.btn-secondary]="table.occupied_seats >= table.max_seats"
                 >
-                  {{ table.occupied_seats < table.max_seats ? ('common.enter' | t) : ('common.watch' | t) }}
+                  {{ table.occupied_seats < table.max_seats ? (table.is_free_game ? 'Играть бесплатно' : ('common.enter' | t)) : ('common.watch' | t) }}
                 </a>
               </div>
             </article>
@@ -240,8 +260,12 @@
                         <span>{{ formatTimeBadge(table.time_control_sec).label }}</span>
                       </span>
                     }
-                    <span class="money-sub num">{{ 'common.stake' | t }}: {{ table.stake_amount | ton }} TON</span>
-                    <span class="money-win num">{{ 'common.payout' | t }}: {{ duelPayoutText(table) }} TON</span>
+                    @if (table.is_free_game) {
+                      <span class="pill pill-emerald">Бесплатно · 0 TON</span>
+                    } @else {
+                      <span class="money-sub num">{{ 'common.stake' | t }}: {{ table.stake_amount | ton }} TON</span>
+                      <span class="money-win num">{{ 'common.payout' | t }}: {{ duelPayoutText(table) }} TON</span>
+                    }
                   </div>
                 </div>
               </div>
@@ -420,30 +444,64 @@
     }
 
     <div class="sheet-field">
-      <span class="sheet-label">{{ 'lobby.stake_ton' | t }}</span>
+      <div class="free-count-head">
+        <span class="sheet-label">{{ 'lobby.stake_ton' | t }}</span>
+        <span class="free-remaining-badge num">
+          Осталось {{ session.freeGamesRemaining() }} из {{ session.freeDailyGamesLimit() }}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        class="free-pill-btn"
+        [class.free-pill-active]="createIsFree()"
+        (click)="selectCreateFree()"
+      >
+        <span>🎁 Бесплатно (0 TON)</span>
+        <span class="free-pill-meta num">{{ session.freeGamesRemaining() }}/{{ session.freeDailyGamesLimit() }}</span>
+      </button>
+
       <div class="chip-grid-3">
         @for (stake of createStakes; track stake) {
           <button
             type="button"
             class="stake-chip num"
-            [class.stake-chip-active]="createStake() === stake"
-            (click)="createStake.set(stake)"
+            [class.stake-chip-active]="!createIsFree() && createStake() === stake"
+            (click)="selectCreateStake(stake)"
           >
-            {{ stake }}
+            {{ stake }} TON
           </button>
         }
       </div>
-      <input
-        type="text"
-        inputmode="decimal"
-        [ngModel]="createStake()"
-        (ngModelChange)="createStake.set($event)"
-        [placeholder]="'lobby.stake_placeholder' | t"
-        class="input num"
-      />
+      @if (!createIsFree()) {
+        <input
+          type="number"
+          inputmode="decimal"
+          min="0.1"
+          step="0.05"
+          [ngModel]="createStake()"
+          (ngModelChange)="onStakeInputChange($event, 'create')"
+          [placeholder]="'lobby.stake_placeholder' | t"
+          class="input num"
+        />
+        @if (createStake().trim() && isBelowMinStake(createStake())) {
+          <p class="warn-note">{{ 'lobby.stake_min_error' | t }}</p>
+        }
+      }
     </div>
 
-    @if (createPreview(); as preview) {
+    @if (createIsFree()) {
+      <div class="preview-box">
+        <div class="preview-row preview-total">
+          <span>Режим</span>
+          <strong class="num text-emerald">Бесплатно · 0 TON</strong>
+        </div>
+        <div class="preview-row">
+          <span>Рейтинг ELO</span>
+          <strong>Учитывается</strong>
+        </div>
+      </div>
+    } @else if (createPreview(); as preview) {
       <div class="preview-box">
         <div class="preview-row">
           <span>{{ 'lobby.your_stake' | t }}</span>
@@ -461,7 +519,7 @@
       </div>
     }
 
-    @if (isInsufficient(createStake())) {
+    @if (!createIsFree() && isInsufficient(createStake())) {
       <p class="warn-note">
         {{ 'lobby.insufficient_bal' | t }} <strong class="num">{{ session.balanceText() | ton }} TON</strong>
       </p>
@@ -472,10 +530,10 @@
     <button
       type="button"
       class="btn btn-primary full-btn"
-      [disabled]="submitting() || !createPreview()"
+      [disabled]="submitting() || (!createIsFree() && (!createPreview() || isBelowMinStake(createStake())))"
       (click)="submitCreateTable()"
     >
-      {{ submitting() ? ('lobby.creating' | t) : ('lobby.create_btn' | t) }}
+      {{ submitting() ? ('lobby.creating' | t) : (createIsFree() ? 'Создать бесплатную игру' : ('lobby.create_btn' | t)) }}
     </button>
   </div>
 </app-bottom-sheet>
@@ -491,7 +549,11 @@
       <div class="invite-card">
         <span class="pill pill-emerald">{{ 'lobby.room_ready' | t }}</span>
         <p class="invite-label">
-          {{ 'lobby.invite_code_label' | t: { game: gameTitle(), amount: (privateStakeDisplay() | ton) } }}
+          @if (privateCreatedIsFree()) {
+            Код приглашения ({{ gameTitle() }} · Бесплатно 0 TON)
+          } @else {
+            {{ 'lobby.invite_code_label' | t: { game: gameTitle(), amount: (privateStakeDisplay() | ton) } }}
+          }
         </p>
         <div class="invite-code num">{{ createdPrivateCode() }}</div>
         <div class="invite-actions">
@@ -526,22 +588,60 @@
       }
 
       <div class="sheet-field">
-        <span class="sheet-label">{{ 'lobby.stake_ton' | t }}</span>
+        <div class="free-count-head">
+          <span class="sheet-label">{{ 'lobby.stake_ton' | t }}</span>
+          <span class="free-remaining-badge num">
+            Осталось {{ session.freeGamesRemaining() }} из {{ session.freeDailyGamesLimit() }}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="free-pill-btn"
+          [class.free-pill-active]="privateIsFree()"
+          (click)="selectPrivateFree()"
+        >
+          <span>🎁 Бесплатно (0 TON)</span>
+          <span class="free-pill-meta num">{{ session.freeGamesRemaining() }}/{{ session.freeDailyGamesLimit() }}</span>
+        </button>
+
         <div class="chip-grid-4">
           @for (stake of quickStakes; track stake) {
             <button
               type="button"
               class="stake-chip num"
-              [class.stake-chip-active]="privateStake() === stake"
-              (click)="privateStake.set(stake)"
+              [class.stake-chip-active]="!privateIsFree() && privateStake() === stake"
+              (click)="selectPrivateStake(stake)"
             >
               {{ stake }}
             </button>
           }
         </div>
+        @if (!privateIsFree()) {
+          <input
+            type="number"
+            inputmode="decimal"
+            min="0.1"
+            step="0.05"
+            [ngModel]="privateStake()"
+            (ngModelChange)="onStakeInputChange($event, 'private')"
+            [placeholder]="'lobby.stake_placeholder' | t"
+            class="input num"
+          />
+          @if (privateStake().trim() && isBelowMinStake(privateStake())) {
+            <p class="warn-note">{{ 'lobby.stake_min_error' | t }}</p>
+          }
+        }
       </div>
 
-      @if (privatePreview(); as preview) {
+      @if (privateIsFree()) {
+        <div class="preview-box">
+          <div class="preview-row preview-total">
+            <span>Режим</span>
+            <strong class="num text-emerald">Бесплатно · 0 TON</strong>
+          </div>
+        </div>
+      } @else if (privatePreview(); as preview) {
         <div class="preview-box">
           <div class="preview-row preview-total">
             <span>{{ 'common.payout' | t }}</span>
@@ -553,7 +653,7 @@
       <button
         type="button"
         class="btn btn-primary full-btn"
-        [disabled]="submitting() || !privatePreview()"
+        [disabled]="submitting() || (!privateIsFree() && (!privatePreview() || isBelowMinStake(privateStake())))"
         (click)="createPrivateRoom()"
       >
         {{ submitting() ? ('lobby.creating' | t) : ('lobby.create_private_btn' | t) }}

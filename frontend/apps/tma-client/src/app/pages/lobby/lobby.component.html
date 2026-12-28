@@ -11,7 +11,13 @@
               {{ 'lobby.waiting_opponent' | t }}
             }
           </span>
-          <span class="rejoin-sub num">{{ 'common.stake' | t }}: {{ match.stake_amount | ton }} TON</span>
+          <span class="rejoin-sub num">
+            @if (match.is_free_game) {
+              Бесплатно · 0 TON
+            } @else {
+              {{ 'common.stake' | t }}: {{ match.stake_amount | ton }} TON
+            }
+          </span>
         </div>
       </div>
       <a
@@ -36,6 +42,20 @@
       </a>
     </div>
   }
+
+  <div class="free-play-strip">
+    <div class="free-play-copy">
+      <span class="free-play-title num">
+        🎁 Бесплатно сегодня: {{ session.freeGamesRemaining() }}/{{ session.freeDailyGamesLimit() }} игр
+      </span>
+      <span class="free-play-sub">
+        Дуэли на рейтинг (0 TON) и тренировка покера без депозита
+      </span>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm free-play-cta" (click)="openFreePicker()">
+      Играть бесплатно
+    </button>
+  </div>
 
   <div class="carousel-section">
     <div
@@ -232,3 +252,58 @@
     </a>
   </div>
 </section>
+
+<app-bottom-sheet
+  [open]="freePickerOpen()"
+  title="Бесплатная игра (0 TON)"
+  [subtitle]="'Осталось ' + session.freeGamesRemaining() + ' из ' + session.freeDailyGamesLimit() + ' игр на сегодня'"
+  (closed)="freePickerOpen.set(false)"
+>
+  <div class="free-picker-grid">
+    <button
+      type="button"
+      class="free-picker-btn"
+      [disabled]="startingFreeGame() !== null"
+      (click)="launchFreeGame('chess')"
+    >
+      <span class="fp-title">Шахматы</span>
+      <span class="fp-sub">
+        {{ startingFreeGame() === 'chess' ? 'Подбор соперника...' : '0 TON · На рейтинг' }}
+      </span>
+    </button>
+
+    <button
+      type="button"
+      class="free-picker-btn"
+      [disabled]="startingFreeGame() !== null"
+      (click)="launchFreeGame('checkers')"
+    >
+      <span class="fp-title">Шашки</span>
+      <span class="fp-sub">
+        {{ startingFreeGame() === 'checkers' ? 'Подбор соперника...' : '0 TON · На рейтинг' }}
+      </span>
+    </button>
+
+    <button
+      type="button"
+      class="free-picker-btn"
+      [disabled]="startingFreeGame() !== null"
+      (click)="launchFreeGame('bura')"
+    >
+      <span class="fp-title">Бура</span>
+      <span class="fp-sub">
+        {{ startingFreeGame() === 'bura' ? 'Подбор соперника...' : '0 TON · На рейтинг' }}
+      </span>
+    </button>
+
+    <button
+      type="button"
+      class="free-picker-btn free-picker-poker"
+      [disabled]="startingFreeGame() !== null"
+      (click)="launchFreeGame('poker')"
+    >
+      <span class="fp-title">Покер</span>
+      <span class="fp-sub">Тренировка · 0 TON</span>
+    </button>
+  </div>
+</app-bottom-sheet>

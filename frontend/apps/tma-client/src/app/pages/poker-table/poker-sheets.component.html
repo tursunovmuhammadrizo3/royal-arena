@@ -75,12 +75,16 @@
   <div class="sheet-stack">
     <div class="kv-grid">
       <div class="kv-box">
-        <span class="kv-label">{{ 'poker.wallet_balance' | t }}</span>
-        <span class="kv-val num">{{ formatTonValue(walletBalanceRaw()) }} TON</span>
+        <span class="kv-label">{{ isFreeTable() ? 'Режим' : ('poker.wallet_balance' | t) }}</span>
+        <span class="kv-val num">{{ isFreeTable() ? '0 TON · Бесплатно' : (formatTonValue(walletBalanceRaw()) + ' TON') }}</span>
       </div>
       <div class="kv-box">
         <span class="kv-label">{{ 'poker.buyin_limit' | t }}</span>
-        <span class="kv-val num">{{ formatTonValue(minBuyInRaw()) }} – {{ formatTonValue(maxBuyInRaw()) }}</span>
+        @if (isFreeTable()) {
+          <span class="kv-val num">{{ formatChipsValue(minBuyInRaw()) }} – {{ formatChipsValue(maxBuyInRaw()) }} фиш.</span>
+        } @else {
+          <span class="kv-val num">{{ formatTonValue(minBuyInRaw()) }} – {{ formatTonValue(maxBuyInRaw()) }}</span>
+        }
       </div>
     </div>
 
@@ -93,7 +97,9 @@
       </div>
     } @else {
       <div class="amount-box">
-        <span class="amount-main num">{{ formatNanoTonValue(buyInAmountNano()) }} TON</span>
+        <span class="amount-main num">
+          {{ isFreeTable() ? (formatChipsNano(buyInAmountNano()) + ' фишек') : (formatNanoTonValue(buyInAmountNano()) + ' TON') }}
+        </span>
         <span class="kv-label num">{{ buyInFormattedByUnit() }}</span>
       </div>
 
@@ -136,7 +142,7 @@
       [disabled]="!canAffordMinBuyIn() || submittingSit()"
       (click)="confirmSitClick.emit()"
     >
-      {{ submittingSit() ? 'Kutilmoqda...' : 'O‘tirish · ' + formatNanoTonValue(buyInAmountNano()) + ' TON' }}
+      {{ submittingSit() ? 'Ожидание...' : ('Сесть · ' + (isFreeTable() ? (formatChipsNano(buyInAmountNano()) + ' фишек') : (formatNanoTonValue(buyInAmountNano()) + ' TON'))) }}
     </button>
   </div>
 </app-bottom-sheet>
@@ -151,27 +157,27 @@
     <div class="kv-grid">
       <div class="kv-box">
         <span class="kv-label">{{ 'poker.current_stack' | t }}</span>
-        <span class="kv-val num">{{ formatTonValue(heroStackRaw()) }} TON</span>
+        <span class="kv-val num">{{ isFreeTable() ? (formatChipsValue(heroStackRaw()) + ' фиш.') : (formatTonValue(heroStackRaw()) + ' TON') }}</span>
       </div>
       <div class="kv-box">
-        <span class="kv-label">{{ 'poker.wallet_balance' | t }}</span>
-        <span class="kv-val num">{{ formatTonValue(walletBalanceRaw()) }} TON</span>
+        <span class="kv-label">{{ isFreeTable() ? 'Режим' : ('poker.wallet_balance' | t) }}</span>
+        <span class="kv-val num">{{ isFreeTable() ? '0 TON' : (formatTonValue(walletBalanceRaw()) + ' TON') }}</span>
       </div>
     </div>
 
     @if (isRebuyMaxZero()) {
       <div class="warn-box">
-        <span>Stek maksimum darajada yoki hamyon balansi yetarli emas.</span>
+        <span>{{ isFreeTable() ? 'Стек уже на максимуме стола.' : 'Стек на максимуме или недостаточно средств.' }}</span>
       </div>
     } @else if (rebuyMinAllowedNano() > rebuyMaxAllowedNano()) {
       <div class="warn-box">
-        <span>Minimal stek limitiga yetish uchun hamyonda mablag‘ yetarli emas.</span>
+        <span>Недостаточно средств для минимальной докупки.</span>
       </div>
     } @else {
       <div class="amount-box">
-        <span class="amount-main num">+{{ formatNanoTonValue(rebuyAmountNano()) }} TON</span>
+        <span class="amount-main num">+{{ isFreeTable() ? (formatChipsNano(rebuyAmountNano()) + ' фишек') : (formatNanoTonValue(rebuyAmountNano()) + ' TON') }}</span>
         <span class="kv-label num">
-          Yangi stek: {{ formatNanoTonValue(heroStackNano() + rebuyAmountNano()) }} TON
+          Новый стек: {{ isFreeTable() ? (formatChipsNano(heroStackNano() + rebuyAmountNano()) + ' фишек') : (formatNanoTonValue(heroStackNano() + rebuyAmountNano()) + ' TON') }}
         </span>
       </div>
 
@@ -199,7 +205,7 @@
       [disabled]="!canSubmitRebuy() || submittingRebuy()"
       (click)="confirmRebuyClick.emit()"
     >
-      {{ submittingRebuy() ? 'Yuborilmoqda...' : 'Qo‘shish · ' + formatNanoTonValue(rebuyAmountNano()) + ' TON' }}
+      {{ submittingRebuy() ? 'Отправка...' : ('Добавить · ' + (isFreeTable() ? (formatChipsNano(rebuyAmountNano()) + ' фишек') : (formatNanoTonValue(rebuyAmountNano()) + ' TON'))) }}
     </button>
   </div>
 </app-bottom-sheet>
@@ -212,14 +218,14 @@
 >
   <div class="sheet-stack">
     <div class="amount-box">
-      <span class="amount-main num">{{ formatTonValue(heroStackRaw()) }} TON</span>
-      <span class="kv-label">Stoldagi joriy stek</span>
+      <span class="amount-main num">{{ isFreeTable() ? (formatChipsValue(heroStackRaw()) + ' фишек') : (formatTonValue(heroStackRaw()) + ' TON') }}</span>
+      <span class="kv-label">Текущий стек за столом</span>
     </div>
     <p class="kv-label">
       @if (heroInActiveHand()) {
-        Siz hozir faol qo‘ldasiz. Tasdiqlasangiz qo‘lingiz Fold bo‘ladi va qo‘l tugagach barcha chip hamyoningizga qaytariladi.
+        {{ isFreeTable() ? 'Вы в активной раздаче. При подтверждении рука будет сброшена, и вы встанете после её завершения.' : 'Вы в активной раздаче. При подтверждении рука будет сброшена, а стек вернётся в кошелёк после завершения.' }}
       } @else {
-        Tasdiqlaganingizda barcha chip darhol hamyoningizga qaytariladi.
+        {{ isFreeTable() ? 'При подтверждении вы сразу освободите место за столом.' : 'При подтверждении все фишки сразу вернутся в кошелёк.' }}
       }
     </p>
   </div>

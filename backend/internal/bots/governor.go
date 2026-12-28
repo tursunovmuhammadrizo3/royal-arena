@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
+
+	"pvp-platform/backend/internal/db"
 )
 
 type SkillMode string
@@ -35,6 +37,8 @@ var (
 type BotSettings struct {
 	Enabled                   bool
 	TargetOnline              int
+	MinOnlineNight            int
+	MaxOnlinePeak             int
 	GivebackSharePct          decimal.Decimal
 	MaxSingleGivebackSharePct decimal.Decimal
 	MaxGivebackPerUser24h     int
@@ -42,6 +46,11 @@ type BotSettings struct {
 	Max1v1Stake               decimal.Decimal
 	MaxPokerBB                decimal.Decimal
 	AmbientLiveMatches        int
+	MinStakeTON               decimal.Decimal
+	HumanMatchmakingWaitMin   int
+	HumanMatchmakingWaitMax   int
+	SharkMaxApexWins          int
+	SharkMaxNetProfit         decimal.Decimal
 }
 
 type PoolState struct {
@@ -94,6 +103,8 @@ func defaultBotSettings() BotSettings {
 	return BotSettings{
 		Enabled:                   true,
 		TargetOnline:              18,
+		MinOnlineNight:            12,
+		MaxOnlinePeak:             46,
 		GivebackSharePct:          decimal.RequireFromString("80.0"),
 		MaxSingleGivebackSharePct: decimal.RequireFromString("25.0"),
 		MaxGivebackPerUser24h:     2,
@@ -101,6 +112,11 @@ func defaultBotSettings() BotSettings {
 		Max1v1Stake:               decimal.RequireFromString("5.0"),
 		MaxPokerBB:                decimal.RequireFromString("0.20"),
 		AmbientLiveMatches:        3,
+		MinStakeTON:               db.HardMinStakeTON,
+		HumanMatchmakingWaitMin:   8,
+		HumanMatchmakingWaitMax:   18,
+		SharkMaxApexWins:          2,
+		SharkMaxNetProfit:         decimal.RequireFromString("1.0"),
 	}
 }
 
@@ -111,7 +127,8 @@ func (g *Governor) GetSettings(ctx context.Context) (BotSettings, error) {
 	}
 
 	rows, err := g.pool.Query(ctx, `
-		SELECT key, value FROM system_settings WHERE key LIKE 'bots_%'
+		SELECT key, value FROM system_settings
+		WHERE key LIKE 'bots_%' OR key IN ('min_stake_ton', 'human_matchmaking_wait_min_sec', 'human_matchmaking_wait_max_sec')
 	`)
 	if err != nil {
 		return settings, fmt.Errorf("query bot settings: %w", err)
@@ -130,6 +147,14 @@ func (g *Governor) GetSettings(ctx context.Context) (BotSettings, error) {
 		case "bots_target_online":
 			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
 				settings.TargetOnline = v
+			}
+		case "bots_min_online_night":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 1 && v <= 100 {
+				settings.MinOnlineNight = v
+			}
+		case "bots_max_online_peak":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 1 && v <= 100 {
+				settings.MaxOnlinePeak = v
 			}
 		case "bots_giveback_share_pct":
 			if d, err := decimal.NewFromString(trimmed); err == nil && !d.IsNegative() && d.LessThanOrEqual(decimalHundred) {
@@ -159,10 +184,36 @@ func (g *Governor) GetSettings(ctx context.Context) (BotSettings, error) {
 			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
 				settings.AmbientLiveMatches = v
 			}
+		case "min_stake_ton":
+			if d, err := decimal.NewFromString(trimmed); err == nil && d.GreaterThanOrEqual(db.HardMinStakeTON) {
+				settings.MinStakeTON = d
+			}
+		case "human_matchmaking_wait_min_sec":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 && v <= 300 {
+				settings.HumanMatchmakingWaitMin = v
+			}
+		case "human_matchmaking_wait_max_sec":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 && v <= 300 {
+				settings.HumanMatchmakingWaitMax = v
+			}
+		case "bots_shark_max_apex_wins":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 1 && v <= 100 {
+				settings.SharkMaxApexWins = v
+			}
+		case "bots_shark_max_net_profit":
+			if d, err := decimal.NewFromString(trimmed); err == nil && d.GreaterThan(decimal.Zero) {
+				settings.SharkMaxNetProfit = d
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return settings, fmt.Errorf("iterate bot settings: %w", err)
+	}
+	if settings.MinOnlineNight > settings.MaxOnlinePeak {
+		settings.MinOnlineNight, settings.MaxOnlinePeak = settings.MaxOnlinePeak, settings.MinOnlineNight
+	}
+	if settings.HumanMatchmakingWaitMin > settings.HumanMatchmakingWaitMax {
+		settings.HumanMatchmakingWaitMin, settings.HumanMatchmakingWaitMax = settings.HumanMatchmakingWaitMax, settings.HumanMatchmakingWaitMin
 	}
 	return settings, nil
 }
@@ -212,7 +263,11 @@ func (g *Governor) CanBotJoin1v1(ctx context.Context, humanUserID int64, stake d
 	if err != nil {
 		return false, err
 	}
-	if !settings.Enabled || stake.LessThanOrEqual(decimal.Zero) || stake.GreaterThan(settings.Max1v1Stake) {
+	minAllowed := settings.MinStakeTON
+	if minAllowed.LessThan(db.HardMinStakeTON) {
+		minAllowed = db.HardMinStakeTON
+	}
+	if !settings.Enabled || stake.LessThan(minAllowed) || stake.GreaterThan(settings.Max1v1Stake) {
 		return false, nil
 	}
 	blocked, err := g.IsUserSharkBlocked(ctx, humanUserID)
@@ -223,10 +278,10 @@ func (g *Governor) CanBotJoin1v1(ctx context.Context, humanUserID int64, stake d
 	if err != nil {
 		return false, err
 	}
-	if stake.LessThanOrEqual(settings.BootstrapMaxStake) {
-		return true, nil
+	if poolState.RecoveryDebt.GreaterThan(decimal.Zero) || poolState.AvailableGivebackPool.LessThan(stake) {
+		return stake.LessThanOrEqual(settings.BootstrapMaxStake), nil
 	}
-	return poolState.RecoveryDebt.IsZero() && poolState.AvailableGivebackPool.GreaterThanOrEqual(stake), nil
+	return true, nil
 }
 
 func (g *Governor) CanBotJoinPoker(ctx context.Context, bigBlind decimal.Decimal) (bool, error) {
@@ -268,6 +323,17 @@ func (g *Governor) DecideSkillModeAndReserve(ctx context.Context, gameCode strin
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
+
+	var (
+		userIsBot  bool
+		userIsTest bool
+	)
+	if err := tx.QueryRow(ctx, `SELECT is_bot, is_test FROM users WHERE id = $1`, humanUserID).Scan(&userIsBot, &userIsTest); err != nil {
+		return SkillApex, decimal.Zero, nil
+	}
+	if userIsBot || userIsTest {
+		return SkillApex, decimal.Zero, nil
+	}
 
 	poolState, err := lockPoolStateTx(ctx, tx)
 	if err != nil {
@@ -343,6 +409,23 @@ func (g *Governor) SettleBotVsHuman(ctx context.Context, input SettlementInput) 
 }
 
 func (g *Governor) SettleBotVsHumanTx(ctx context.Context, tx pgx.Tx, input SettlementInput) error {
+	if input.HumanUserID <= 0 || input.BotUserID <= 0 {
+		return nil
+	}
+	var (
+		humanIsBot  bool
+		humanIsTest bool
+	)
+	if err := tx.QueryRow(ctx, `SELECT is_bot, is_test FROM users WHERE id = $1`, input.HumanUserID).Scan(&humanIsBot, &humanIsTest); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("check human flags for bot settlement: %w", err)
+	}
+	if humanIsBot || humanIsTest {
+		return nil
+	}
+
 	settings, err := g.GetSettings(ctx)
 	if err != nil {
 		return err
@@ -452,7 +535,7 @@ func (g *Governor) SettleBotVsHumanTx(ctx context.Context, tx pgx.Tx, input Sett
 		hp.ConsecutiveLossesVsBot++
 	}
 
-	if hp.ConsecutiveWinsVsApex >= 3 || (hp.MatchesVsBots >= 6 && input.SkillModeUsed != SkillGiveback && hp.WinsVsBots*100 >= hp.MatchesVsBots*75 && hp.NetProfitVsBots.GreaterThan(decimal.Zero)) {
+	if shouldSharkBlock(hp, input.SkillModeUsed, settings) {
 		blockedUntil := now.Add(sharkBlockDuration)
 		hp.SharkBlockedUntil = &blockedUntil
 	}
@@ -482,6 +565,21 @@ func (g *Governor) SettleBotVsHumanTx(ctx context.Context, tx pgx.Tx, input Sett
 	return nil
 }
 
+func shouldSharkBlock(hp HumanProfile, skillMode SkillMode, settings BotSettings) bool {
+	maxApexWins := settings.SharkMaxApexWins
+	if maxApexWins <= 0 {
+		maxApexWins = 2
+	}
+	if hp.ConsecutiveWinsVsApex >= maxApexWins {
+		return true
+	}
+	maxNetProfit := settings.SharkMaxNetProfit
+	if maxNetProfit.LessThanOrEqual(decimal.Zero) {
+		maxNetProfit = decimal.RequireFromString("1.0")
+	}
+	return skillMode != SkillGiveback && hp.NetProfitVsBots.GreaterThanOrEqual(maxNetProfit)
+}
+
 func isGivebackEligible(pool PoolState, hp HumanProfile, settings BotSettings, exposure decimal.Decimal, now time.Time) bool {
 	if !pool.RecoveryDebt.IsZero() {
 		return false
@@ -502,10 +600,41 @@ func isGivebackEligible(pool PoolState, hp HumanProfile, settings BotSettings, e
 	if hp.LastGivebackAt != nil && now.Sub(*hp.LastGivebackAt) < givebackCooldown {
 		return false
 	}
-	if hp.NetProfitVsBots.GreaterThan(decimal.Zero) {
+	if hp.ConsecutiveLossesVsBot < 2 {
+		return false
+	}
+	if !hp.NetProfitVsBots.IsNegative() {
 		return false
 	}
 	return true
+}
+
+func (g *Governor) ReleaseReservation(ctx context.Context, amount decimal.Decimal) error {
+	if g.pool == nil || !amount.GreaterThan(decimal.Zero) {
+		return nil
+	}
+	tx, err := g.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin release reservation tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	poolState, err := lockPoolStateTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	release := decimalMin(amount, poolState.ReservedGivebackPool)
+	if release.IsZero() {
+		return tx.Commit(ctx)
+	}
+	poolState.ReservedGivebackPool = poolState.ReservedGivebackPool.Sub(release)
+	poolState.AvailableGivebackPool = poolState.AvailableGivebackPool.Add(release)
+	if err := updatePoolStateTx(ctx, tx, poolState); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func lockPoolStateTx(ctx context.Context, tx pgx.Tx) (PoolState, error) {

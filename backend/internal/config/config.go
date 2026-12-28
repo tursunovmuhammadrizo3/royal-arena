@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -33,6 +34,7 @@ type Config struct {
 	TrustedProxyCIDRs    []string
 	FrontendTMAURL       string
 	PublicURL            string
+	PublicAppDomain      string
 	TelegramBotToken     string
 	TelegramBotUsername  string
 	JWTSecret            string
@@ -147,6 +149,10 @@ func loadFromEnv() (Config, error) {
 		}
 	}
 	publicURL := strings.TrimRight(readFirstEnv("PUBLIC_URL", "RENDER_EXTERNAL_URL"), "/")
+	publicAppDomain := normalizeAppDomain(readFirstEnv("PUBLIC_APP_DOMAIN"))
+	if publicAppDomain == "" {
+		publicAppDomain = normalizeAppDomain(publicURL)
+	}
 
 	cfg := Config{
 		Env:                  env,
@@ -160,6 +166,7 @@ func loadFromEnv() (Config, error) {
 		TrustedProxyCIDRs:    trustedProxyCIDRs,
 		FrontendTMAURL:       frontendTMAURL,
 		PublicURL:            publicURL,
+		PublicAppDomain:      publicAppDomain,
 		TelegramBotToken:     strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
 		TelegramBotUsername:  strings.TrimSpace(os.Getenv("TELEGRAM_BOT_USERNAME")),
 		JWTSecret:            strings.TrimSpace(os.Getenv("JWT_SECRET")),
@@ -378,4 +385,23 @@ func defaultTonLiteConfigURL(network string) string {
 		return "https://ton.org/global.config.json"
 	}
 	return "https://ton.org/testnet-global.config.json"
+}
+
+func normalizeAppDomain(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.Contains(trimmed, "://") {
+		parsed, err := url.Parse(trimmed)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(parsed.Host)
+	}
+	trimmed = strings.TrimRight(trimmed, "/")
+	if slashIdx := strings.IndexByte(trimmed, '/'); slashIdx >= 0 {
+		trimmed = trimmed[:slashIdx]
+	}
+	return strings.TrimSpace(trimmed)
 }

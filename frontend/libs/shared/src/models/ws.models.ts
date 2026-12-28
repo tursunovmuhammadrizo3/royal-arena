@@ -18,9 +18,25 @@ export interface WsFinishedMessage<T = unknown> {
   result: MatchResult;
   reason: string;
   payout: string;
+  is_free_game?: boolean;
+  share_card_url?: string;
+  share_bot_link?: string;
   rng_seed_hash?: string;
   rng_seed?: string;
   state: T;
+}
+
+export interface WsRematchOfferMessage {
+  type: 'rematch_offer' | 'rematch_accepted' | 'rematch_expired';
+  match_id: number;
+  new_match_id?: number;
+  from_user_id?: number;
+  from_username?: string;
+  game_code: GameCode;
+  stake_amount: string;
+  is_free_game: boolean;
+  time_control_sec: number;
+  expires_at?: string;
 }
 
 export interface WsPokerStateMessage {
@@ -35,6 +51,9 @@ export interface WsPokerHandFinishedMessage {
   hand_number: number;
   pot_total: string;
   rake_amount: string;
+  is_free_game?: boolean;
+  share_card_url?: string;
+  share_bot_link?: string;
   rng_seed_hash: string;
   rng_seed: string;
   showdown?: PokerShowdown;
@@ -66,6 +85,7 @@ export interface WsPongMessage {
 export type WsServerMessage<T = unknown> =
   | WsStateMessage<T>
   | WsFinishedMessage<T>
+  | WsRematchOfferMessage
   | WsPokerStateMessage
   | WsPokerHandFinishedMessage
   | WsOnlineCountMessage

@@ -15,6 +15,7 @@ import {
   Tournament,
   TranslatePipe,
   TranslateService,
+  parseNanoTon,
 } from '@shared';
 import { environment } from '../../../environments/environment';
 import { extractErrorMessage } from '../../core/errors';
@@ -44,7 +45,7 @@ type GameFilter = 'all' | GameCode;
 })
 export class TournamentsComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
-  private readonly session = inject(SessionService);
+  readonly session = inject(SessionService);
   private readonly telegram = inject(TelegramService);
   private readonly toast = inject(ToastService);
   private readonly i18n = inject(TranslateService);
@@ -136,6 +137,7 @@ export class TournamentsComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    void this.session.refreshProfile();
     void this.loadTournaments(false);
     this.clockHandle = setInterval(() => {
       this.nowMs.set(Date.now());
@@ -220,6 +222,10 @@ export class TournamentsComponent implements OnInit, OnDestroy {
     return formatCountdown(item.starts_at, this.nowMs());
   }
 
+  isFreeroll(item: Tournament): boolean {
+    return (parseNanoTon(item.entry_fee) ?? 0n) === 0n;
+  }
+
   hasJoined(item: Tournament): boolean {
     const uid = this.myUserId();
     return uid > 0 && (item.bracket_data?.players ?? []).includes(uid);
@@ -234,6 +240,9 @@ export class TournamentsComponent implements OnInit, OnDestroy {
     }
     if (this.isExpired(item)) {
       return this.i18n.t('tournaments.closed');
+    }
+    if (this.isFreeroll(item) && this.session.freerollTickets() < 1) {
+      return 'Нужен 1 билет';
     }
     return this.i18n.t('common.join');
   }
@@ -336,7 +345,7 @@ export class TournamentsComponent implements OnInit, OnDestroy {
       this.upsertTournament(updated);
       this.telegram.haptic('success');
       this.toast.success(this.i18n.t('tournaments.join_success', { title: updated.title }));
-      await this.session.refreshWallet();
+      await Promise.all([this.session.refreshWallet(), this.session.refreshProfile()]);
     } catch (err) {
       this.telegram.haptic('error');
       const msg = extractErrorMessage(err, this.i18n.t('tournaments.join_error'));

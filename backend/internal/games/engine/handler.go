@@ -29,6 +29,7 @@ type createTableRequest struct {
 	GameCode       string `json:"game_code"`
 	StakeAmount    string `json:"stake_amount"`
 	TimeControlSec int    `json:"time_control_sec"`
+	IsFreeGame     bool   `json:"is_free_game"`
 }
 
 type liveMatchesResponse struct {
@@ -57,6 +58,7 @@ type matchHistoryResponse struct {
 
 type errorResponse struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
 }
 
 func NewHandler(manager *MatchManager, logger *slog.Logger) *Handler {
@@ -76,7 +78,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, requirePlayerAuth func(http
 	mux.Handle("GET /api/v1/games/{code}/history", requirePlayerAuth(http.HandlerFunc(h.handleListHistoryByGame)))
 	mux.Handle("POST /api/v1/matches/quick-match", requirePlayerAuth(http.HandlerFunc(h.handleQuickMatch)))
 	mux.Handle("POST /api/v1/matches/private", requirePlayerAuth(http.HandlerFunc(h.handleCreatePrivate)))
-	mux.Handle("POST /api/v1/matches/join-code/{code}", requirePlayerAuth(http.HandlerFunc(h.handleJoinByCode)))
+	mux.Handle("POST /api/v1/matches/{part1}/{part2}", requirePlayerAuth(http.HandlerFunc(h.handleMatchSubroute)))
 	mux.Handle("GET /api/v1/matches/active", requirePlayerAuth(http.HandlerFunc(h.handleListActive)))
 	mux.Handle("GET /api/v1/matches/history", requirePlayerAuth(http.HandlerFunc(h.handleListHistory)))
 }
@@ -104,13 +106,13 @@ func (h *Handler) handleCreateTable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stake, err := decimal.NewFromString(strings.TrimSpace(req.StakeAmount))
+	stake, err := parseRequestStake(req.StakeAmount, req.IsFreeGame)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid stake_amount")
 		return
 	}
 
-	table, err := h.manager.CreateTable(r.Context(), user.ID, req.GameCode, stake, req.TimeControlSec, h.manager.ResolveClientIP(r))
+	table, err := h.manager.CreateTableWithMode(r.Context(), user.ID, req.GameCode, stake, req.TimeControlSec, req.IsFreeGame, h.manager.ResolveClientIP(r))
 	if err != nil {
 		h.handleError(w, "create_table_failed", err)
 		return
@@ -175,13 +177,13 @@ func (h *Handler) handleQuickMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stake, err := decimal.NewFromString(strings.TrimSpace(req.StakeAmount))
+	stake, err := parseRequestStake(req.StakeAmount, req.IsFreeGame)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid stake_amount")
 		return
 	}
 
-	res, err := h.manager.QuickMatch(r.Context(), user.ID, req.GameCode, stake, req.TimeControlSec, h.manager.ResolveClientIP(r))
+	res, err := h.manager.QuickMatchWithMode(r.Context(), user.ID, req.GameCode, stake, req.TimeControlSec, req.IsFreeGame, h.manager.ResolveClientIP(r))
 	if err != nil {
 		h.handleError(w, "quick_match_failed", err)
 		return
@@ -207,13 +209,13 @@ func (h *Handler) handleCreatePrivate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stake, err := decimal.NewFromString(strings.TrimSpace(req.StakeAmount))
+	stake, err := parseRequestStake(req.StakeAmount, req.IsFreeGame)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid stake_amount")
 		return
 	}
 
-	table, err := h.manager.CreatePrivateTable(r.Context(), user.ID, req.GameCode, stake, req.TimeControlSec, h.manager.ResolveClientIP(r))
+	table, err := h.manager.CreatePrivateTableWithMode(r.Context(), user.ID, req.GameCode, stake, req.TimeControlSec, req.IsFreeGame, h.manager.ResolveClientIP(r))
 	if err != nil {
 		h.handleError(w, "create_private_table_failed", err)
 		return
@@ -222,20 +224,60 @@ func (h *Handler) handleCreatePrivate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, table)
 }
 
-func (h *Handler) handleJoinByCode(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleMatchSubroute(w http.ResponseWriter, r *http.Request) {
+	part1 := r.PathValue("part1")
+	part2 := r.PathValue("part2")
+	if part1 == "join-code" {
+		h.joinByCodeValue(w, r, part2)
+		return
+	}
+	if part2 == "rematch" {
+		h.rematchByIDValue(w, r, part1)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (h *Handler) joinByCodeValue(w http.ResponseWriter, r *http.Request, code string) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 
-	info, err := h.manager.JoinByInviteCode(r.Context(), r.PathValue("code"), user.ID, h.manager.ResolveClientIP(r))
+	info, err := h.manager.JoinByInviteCode(r.Context(), code, user.ID, h.manager.ResolveClientIP(r))
 	if err != nil {
 		h.handleError(w, "join_by_code_failed", err)
 		return
 	}
 
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (h *Handler) rematchByIDValue(w http.ResponseWriter, r *http.Request, rawID string) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	matchID, err := parseMatchID(rawID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid match id")
+		return
+	}
+
+	res, err := h.manager.RequestRematch(r.Context(), matchID, user.ID, h.manager.ResolveClientIP(r))
+	if err != nil {
+		h.handleError(w, "request_rematch_failed", err)
+		return
+	}
+
+	status := http.StatusOK
+	if res.Status == "started" {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, res)
 }
 
 func (h *Handler) handleListActive(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +370,8 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 	case errors.Is(err, ErrGameUnavailable), errors.Is(err, ErrMatchNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrInvalidStake),
+		errors.Is(err, ErrMinStake),
+		errors.Is(err, ErrFreeGameUnsupported),
 		errors.Is(err, ErrInvalidInviteCode),
 		errors.Is(err, ErrInvalidTimeControl),
 		errors.Is(err, ErrInvalidScope):
@@ -336,14 +380,25 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 		errors.Is(err, ErrSameIP),
 		errors.Is(err, ErrMatchNotWaiting),
 		errors.Is(err, ErrMatchNotActive),
+		errors.Is(err, ErrTableTaken),
+		errors.Is(err, ErrRematchUnavailable),
 		errors.Is(err, wallet.ErrInsufficientBalance):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, ErrFreeGamesLimitReached):
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error(), Code: errCodeFreeGamesLimit})
 	case errors.Is(err, ErrForbidden), errors.Is(err, ErrBotSimulationDisabled):
 		writeError(w, http.StatusForbidden, err.Error())
 	default:
 		h.logger.Error(logEvent, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}
+}
+
+func parseRequestStake(raw string, isFreeGame bool) (decimal.Decimal, error) {
+	if isFreeGame {
+		return decimal.Zero, nil
+	}
+	return decimal.NewFromString(strings.TrimSpace(raw))
 }
 
 func parseQueryInt(raw string, fallback int, minValue int, maxValue int) (int, error) {

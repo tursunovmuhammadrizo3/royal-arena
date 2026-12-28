@@ -164,6 +164,7 @@ func (h *Handler) handleError(w http.ResponseWriter, logEvent string, err error)
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrInvalidSeat),
 		errors.Is(err, ErrInvalidBuyIn),
+		errors.Is(err, ErrMinStake),
 		errors.Is(err, ErrInvalidRebuy),
 		errors.Is(err, ErrInvalidMaxSeats),
 		errors.Is(err, ErrInvalidAction):

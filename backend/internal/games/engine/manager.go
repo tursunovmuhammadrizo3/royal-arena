@@ -18,6 +18,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"pvp-platform/backend/internal/config"
+	"pvp-platform/backend/internal/db"
 	"pvp-platform/backend/internal/wallet"
 )
 
@@ -41,9 +42,11 @@ const (
 var (
 	ErrGameUnavailable = errors.New("game engine is not available")
 	ErrInvalidStake    = errors.New("stake amount is outside allowed range")
+	ErrMinStake        = errors.New("Minimal stavka 0.1 TON")
 	ErrMatchNotFound   = errors.New("match not found")
 	ErrMatchNotWaiting = errors.New("match is not waiting for players")
 	ErrMatchNotActive  = errors.New("match is not active")
+	ErrTableTaken      = errors.New("Bu stol allaqachon band qilingan")
 	ErrSelfJoin              = errors.New("cannot join your own table")
 	ErrSameIP                = errors.New("cannot join a table from the same ip address")
 	ErrForbidden             = errors.New("forbidden")
@@ -75,6 +78,7 @@ type TableSummary struct {
 	TurnStartedAtUnixMs int64     `json:"turn_started_at_unix_ms"`
 	Status              string    `json:"status"`
 	IsPrivate           bool      `json:"is_private"`
+	IsFreeGame          bool      `json:"is_free_game,omitempty"`
 	InviteCode          string    `json:"invite_code,omitempty"`
 	CreatedAt           time.Time `json:"created_at"`
 }
@@ -94,6 +98,7 @@ type MatchInfo struct {
 	CurrentTurn         int64     `json:"current_turn"`
 	RNGSeedHash         string    `json:"rng_seed_hash,omitempty"`
 	IsPrivate           bool      `json:"is_private"`
+	IsFreeGame          bool      `json:"is_free_game,omitempty"`
 	InviteCode          string    `json:"invite_code,omitempty"`
 	CreatedAt           time.Time `json:"created_at"`
 }
@@ -109,20 +114,25 @@ type StateMessage struct {
 }
 
 type FinishedMessage struct {
-	Type        string `json:"type"`
-	MatchID     int64  `json:"match_id"`
-	GameCode    string `json:"game_code"`
-	Result      Result `json:"result"`
-	Reason      string `json:"reason"`
-	Payout      string `json:"payout"`
-	RNGSeedHash string `json:"rng_seed_hash,omitempty"`
-	RNGSeed     string `json:"rng_seed,omitempty"`
-	State       any    `json:"state"`
+	Type         string `json:"type"`
+	MatchID      int64  `json:"match_id"`
+	GameCode     string `json:"game_code"`
+	Result       Result `json:"result"`
+	Reason       string `json:"reason"`
+	Payout       string `json:"payout"`
+	IsFreeGame   bool   `json:"is_free_game,omitempty"`
+	ShareCardURL string `json:"share_card_url,omitempty"`
+	ShareBotLink string `json:"share_bot_link,omitempty"`
+	RNGSeedHash  string `json:"rng_seed_hash,omitempty"`
+	RNGSeed      string `json:"rng_seed,omitempty"`
+	State        any    `json:"state"`
 }
 
 type HouseMatchSettler func(ctx context.Context, matchID int64, gameCode string, humanID int64, botID int64, stake decimal.Decimal, humanPayout decimal.Decimal) error
 
 type OnHumanJoinedHouseTable func(matchID int64, gameCode string, humanID int64, botID int64, stake decimal.Decimal)
+
+type BotJoinGate func(ctx context.Context, humanID int64, stake decimal.Decimal) (bool, error)
 
 type MatchManager struct {
 	pool                    *pgxpool.Pool
@@ -137,6 +147,10 @@ type MatchManager struct {
 	onHouseTableCreate      OnTableCreated
 	onHumanJoinedHouseTable OnHumanJoinedHouseTable
 	houseMatchSettler       HouseMatchSettler
+	botJoinGate             BotJoinGate
+	botRematchGate          BotRematchGate
+	shareCardCreator        ShareCardCreator
+	telegramNotifier        TelegramNotifier
 	onLobbyChanged          func(gameCode string, reason string)
 	pokerLive               PokerLiveProvider
 
@@ -146,6 +160,7 @@ type MatchManager struct {
 	waitingIPs     map[int64]string
 	connectedUsers map[int64]int
 	userMatches    map[int64]map[int64]struct{}
+	rematchOffers  map[int64]*pendingRematchOffer
 }
 
 type ActiveMatchSnapshot struct {
@@ -170,6 +185,8 @@ type activeMatch struct {
 	commissionPct  decimal.Decimal
 	playerIDs      []int64
 	isBotOnly      bool
+	isFreeGame     bool
+	isTestMatch    bool
 	botUserID      int64
 	humanUserID    int64
 	game           GameEngine
@@ -206,6 +223,7 @@ func NewMatchManager(pool *pgxpool.Pool, walletService *wallet.Service, cfg Conf
 		waitingIPs:     make(map[int64]string),
 		connectedUsers: make(map[int64]int),
 		userMatches:    make(map[int64]map[int64]struct{}),
+		rematchOffers:  make(map[int64]*pendingRematchOffer),
 	}
 }
 
@@ -268,6 +286,33 @@ func (m *MatchManager) SetHouseMatchSettler(cb HouseMatchSettler) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.houseMatchSettler = cb
+}
+
+func (m *MatchManager) SetBotJoinGate(gate BotJoinGate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.botJoinGate = gate
+}
+
+func (m *MatchManager) ClearAllMatches() {
+	m.mu.Lock()
+	list := make([]*activeMatch, 0, len(m.matches))
+	for _, am := range m.matches {
+		list = append(list, am)
+	}
+	clear(m.matches)
+	clear(m.waitingIPs)
+	clear(m.userMatches)
+	m.mu.Unlock()
+
+	for _, am := range list {
+		am.mu.Lock()
+		am.finished = true
+		m.stopTimersLocked(am)
+		clear(am.spectators)
+		am.mu.Unlock()
+	}
+	m.notifyLobbyChanged("", "system_reset")
 }
 
 func (m *MatchManager) SetOnLobbyChanged(cb func(gameCode string, reason string)) {
@@ -567,6 +612,9 @@ func (m *MatchManager) CreateHouseBotOnlyMatch(ctx context.Context, bot1ID int64
 	if bot1ID <= 0 || bot2ID <= 0 || bot1ID == bot2ID {
 		return 0, ErrForbidden
 	}
+	if stake.LessThan(db.HardMinStakeTON) {
+		return 0, ErrMinStake
+	}
 	gameCode := strings.ToLower(strings.TrimSpace(rawGameCode))
 	factory, ok := m.getFactory(gameCode)
 	if !ok {
@@ -671,15 +719,16 @@ func (m *MatchManager) JoinHouseBotTable(ctx context.Context, matchID int64, bot
 		commissionStr  string
 		stakeStr       string
 		timeControlSec int
+		isFreeGame     bool
 		status         string
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT g.code, g.commission_pct::text, m.stake_amount::text, m.time_control_sec, m.status
+		SELECT g.code, g.commission_pct::text, m.stake_amount::text, m.time_control_sec, m.is_free_game, m.status
 		FROM matches m
 		JOIN games g ON g.id = m.game_id
 		WHERE m.id = $1
 		FOR UPDATE
-	`, matchID).Scan(&gameCode, &commissionStr, &stakeStr, &timeControlSec, &status)
+	`, matchID).Scan(&gameCode, &commissionStr, &stakeStr, &timeControlSec, &isFreeGame, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrMatchNotFound
 	}
@@ -690,8 +739,18 @@ func (m *MatchManager) JoinHouseBotTable(ctx context.Context, matchID int64, bot
 		return ErrMatchNotWaiting
 	}
 
-	var creatorID int64
-	if err := tx.QueryRow(ctx, `SELECT user_id FROM match_players WHERE match_id = $1 ORDER BY seat ASC LIMIT 1`, matchID).Scan(&creatorID); err != nil {
+	var (
+		creatorID     int64
+		creatorIsTest bool
+	)
+	if err := tx.QueryRow(ctx, `
+		SELECT mp.user_id, u.is_test
+		FROM match_players mp
+		JOIN users u ON u.id = mp.user_id
+		WHERE mp.match_id = $1
+		ORDER BY mp.seat ASC
+		LIMIT 1
+	`, matchID).Scan(&creatorID, &creatorIsTest); err != nil {
 		return fmt.Errorf("query match creator: %w", err)
 	}
 	if creatorID == botUserID {
@@ -705,6 +764,10 @@ func (m *MatchManager) JoinHouseBotTable(ctx context.Context, matchID int64, bot
 	commissionPct, err := decimal.NewFromString(commissionStr)
 	if err != nil {
 		return err
+	}
+	if isFreeGame {
+		stake = decimal.Zero
+		commissionPct = decimal.Zero
 	}
 
 	factory, ok := m.getFactory(gameCode)
@@ -743,9 +806,9 @@ func (m *MatchManager) JoinHouseBotTable(ctx context.Context, matchID int64, bot
 	if _, err := tx.Exec(ctx, `
 		UPDATE matches
 		SET status = $1, time_control_sec = $2, white_time_ms = $3, black_time_ms = $4,
-		    rng_seed_hash = $5, game_state = $6
+		    rng_seed_hash = $5, game_state = $6, is_test_match = (is_test_match OR $8)
 		WHERE id = $7
-	`, statusActive, tc, whiteMs, blackMs, seedHash, stateJSON, matchID); err != nil {
+	`, statusActive, tc, whiteMs, blackMs, seedHash, stateJSON, matchID, creatorIsTest); err != nil {
 		return fmt.Errorf("activate bot match: %w", err)
 	}
 
@@ -760,6 +823,8 @@ func (m *MatchManager) JoinHouseBotTable(ctx context.Context, matchID int64, bot
 		stake:            stake,
 		commissionPct:    commissionPct,
 		playerIDs:        playerIDs,
+		isFreeGame:       isFreeGame,
+		isTestMatch:      creatorIsTest,
 		botUserID:        botUserID,
 		humanUserID:      creatorID,
 		game:             game,
@@ -791,6 +856,10 @@ func (m *MatchManager) SubmitHouseBotMove(ctx context.Context, matchID int64, bo
 }
 
 func (m *MatchManager) CreateTable(ctx context.Context, creatorID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int, clientIP string) (TableSummary, error) {
+	return m.CreateTableWithMode(ctx, creatorID, rawGameCode, stake, timeControlSec, false, clientIP)
+}
+
+func (m *MatchManager) CreateTableWithMode(ctx context.Context, creatorID int64, rawGameCode string, stake decimal.Decimal, timeControlSec int, isFreeGame bool, clientIP string) (TableSummary, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return TableSummary{}, fmt.Errorf("begin create table tx: %w", err)
@@ -799,7 +868,7 @@ func (m *MatchManager) CreateTable(ctx context.Context, creatorID int64, rawGame
 		_ = tx.Rollback(ctx)
 	}()
 
-	table, err := m.createTableTx(ctx, tx, creatorID, rawGameCode, stake, timeControlSec, false)
+	table, err := m.createTableTxWithMode(ctx, tx, creatorID, rawGameCode, stake, timeControlSec, false, isFreeGame)
 	if err != nil {
 		return TableSummary{}, err
 	}
@@ -812,6 +881,9 @@ func (m *MatchManager) CreateTable(ctx context.Context, creatorID int64, rawGame
 	m.waitingIPs[table.ID] = normalizeIP(clientIP)
 	m.mu.Unlock()
 
+	if isFreeGame {
+		stake = decimal.Zero
+	}
 	m.notifyTableCreated(table.ID, table.GameCode, creatorID, stake)
 	m.notifyLobbyChanged(table.GameCode, "table_created")
 	return table, nil
@@ -822,7 +894,7 @@ func (m *MatchManager) ListOpenTables(ctx context.Context, rawGameCode string) (
 	rows, err := m.pool.Query(ctx, `
 		SELECT m.id, g.code, g.name, g.commission_pct::text, mp.user_id, COALESCE(u.username, ''),
 		       m.stake_amount::text, m.time_control_sec, m.white_time_ms, m.black_time_ms,
-		       m.status, m.is_private, m.created_at
+		       m.status, m.is_private, m.is_free_game, m.created_at
 		FROM matches m
 		JOIN games g ON g.id = m.game_id
 		JOIN match_players mp ON mp.match_id = m.id
@@ -858,6 +930,7 @@ func (m *MatchManager) ListOpenTables(ctx context.Context, rawGameCode string) (
 			&table.BlackTimeMs,
 			&table.Status,
 			&table.IsPrivate,
+			&table.IsFreeGame,
 			&table.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan open table: %w", err)
@@ -869,6 +942,9 @@ func (m *MatchManager) ListOpenTables(ctx context.Context, rawGameCode string) (
 		commPct, err := decimal.NewFromString(commStr)
 		if err != nil {
 			return nil, fmt.Errorf("parse table commission: %w", err)
+		}
+		if table.IsFreeGame {
+			commPct = decimal.Zero
 		}
 		table.StakeAmount = stake.StringFixed(moneyScale)
 		table.PotAmount, table.NetPayout = calculatePotAndNetPayout(stake, commPct)
@@ -897,17 +973,18 @@ func (m *MatchManager) JoinTable(ctx context.Context, matchID int64, joinerID in
 		timeControlSec int
 		status         string
 		isPrivate      bool
+		isFreeGame     bool
 		inviteCode     string
 		createdAt      time.Time
 	)
 	err = tx.QueryRow(ctx, `
 		SELECT g.code, g.commission_pct::text, m.stake_amount::text, m.time_control_sec,
-		       m.status, m.is_private, COALESCE(m.invite_code, ''), m.created_at
+		       m.status, m.is_private, m.is_free_game, COALESCE(m.invite_code, ''), m.created_at
 		FROM matches m
 		JOIN games g ON g.id = m.game_id
 		WHERE m.id = $1
 		FOR UPDATE
-	`, matchID).Scan(&gameCode, &commissionStr, &stakeStr, &timeControlSec, &status, &isPrivate, &inviteCode, &createdAt)
+	`, matchID).Scan(&gameCode, &commissionStr, &stakeStr, &timeControlSec, &status, &isPrivate, &isFreeGame, &inviteCode, &createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MatchInfo{}, ErrMatchNotFound
 	}
@@ -931,8 +1008,12 @@ func (m *MatchManager) JoinTable(ctx context.Context, matchID int64, joinerID in
 	if err != nil {
 		return MatchInfo{}, fmt.Errorf("parse commission pct: %w", err)
 	}
+	if isFreeGame {
+		stake = decimal.Zero
+		commissionPct = decimal.Zero
+	}
 
-	am, turnSnap, turnUserID, _, err := m.joinLockedMatchTx(ctx, tx, matchID, gameCode, commissionPct, stake, timeControlSec, creatorID, joinerID, clientIP)
+	am, turnSnap, turnUserID, _, err := m.joinLockedMatchTxWithMode(ctx, tx, matchID, gameCode, commissionPct, stake, timeControlSec, isFreeGame, creatorID, joinerID, clientIP)
 	if err != nil {
 		return MatchInfo{}, err
 	}
@@ -941,7 +1022,7 @@ func (m *MatchManager) JoinTable(ctx context.Context, matchID int64, joinerID in
 		return MatchInfo{}, fmt.Errorf("commit join table tx: %w", err)
 	}
 
-	if am.botUserID > 0 && am.humanUserID > 0 {
+	if am.botUserID > 0 && am.humanUserID > 0 && !am.isTestMatch && !am.isFreeGame {
 		m.mu.Lock()
 		cb := m.onHumanJoinedHouseTable
 		m.mu.Unlock()
@@ -970,6 +1051,7 @@ func (m *MatchManager) JoinTable(ctx context.Context, matchID int64, joinerID in
 		CurrentTurn:         turnUserID,
 		RNGSeedHash:         am.rngSeedHash,
 		IsPrivate:           isPrivate,
+		IsFreeGame:          isFreeGame,
 		InviteCode:          inviteCode,
 		CreatedAt:           createdAt,
 	}, nil
@@ -1026,15 +1108,20 @@ func (m *MatchManager) StartTournamentMatch(ctx context.Context, tournamentID in
 		return MatchInfo{}, fmt.Errorf("query tournament game: %w", err)
 	}
 
+	var isTestMatch bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ANY($1) AND is_test = TRUE)`, playerIDs).Scan(&isTestMatch); err != nil {
+		return MatchInfo{}, fmt.Errorf("check tournament players test flag: %w", err)
+	}
+
 	var (
 		matchID   int64
 		createdAt time.Time
 	)
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO matches (game_id, tournament_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, game_state, rng_seed_hash)
-		VALUES ($1, $2, 0, $3, $4, $5, $6, $7, $8)
+		INSERT INTO matches (game_id, tournament_id, stake_amount, time_control_sec, white_time_ms, black_time_ms, status, is_test_match, game_state, rng_seed_hash)
+		VALUES ($1, $2, 0, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, created_at
-	`, gameID, tournamentID, tcSec, whiteMs, blackMs, statusActive, stateJSON, rngSeedHash).Scan(&matchID, &createdAt); err != nil {
+	`, gameID, tournamentID, tcSec, whiteMs, blackMs, statusActive, isTestMatch, stateJSON, rngSeedHash).Scan(&matchID, &createdAt); err != nil {
 		return MatchInfo{}, fmt.Errorf("insert tournament match: %w", err)
 	}
 
@@ -1059,6 +1146,7 @@ func (m *MatchManager) StartTournamentMatch(ctx context.Context, tournamentID in
 		stake:            decimal.Zero,
 		commissionPct:    decimal.Zero,
 		playerIDs:        playerIDs,
+		isTestMatch:      isTestMatch,
 		game:             game,
 		rngSeed:          rngSeed,
 		rngSeedHash:      rngSeedHash,
@@ -1099,15 +1187,16 @@ func (m *MatchManager) CancelTable(ctx context.Context, matchID int64, userID in
 	}()
 
 	var (
-		stakeStr string
-		status   string
+		stakeStr   string
+		status     string
+		isFreeGame bool
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT stake_amount::text, status
+		SELECT stake_amount::text, status, is_free_game
 		FROM matches
 		WHERE id = $1
 		FOR UPDATE
-	`, matchID).Scan(&stakeStr, &status)
+	`, matchID).Scan(&stakeStr, &status, &isFreeGame)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrMatchNotFound
 	}
@@ -1141,8 +1230,14 @@ func (m *MatchManager) CancelTable(ctx context.Context, matchID int64, userID in
 		return fmt.Errorf("cancel match: %w", err)
 	}
 
-	if err := m.walletService.RefundStakeTx(ctx, tx, userID, stake, matchID); err != nil {
-		return err
+	if isFreeGame {
+		if err := refundFreeGameSlotTx(ctx, tx, userID); err != nil {
+			return err
+		}
+	} else {
+		if err := m.walletService.RefundStakeTx(ctx, tx, userID, stake, matchID); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -1331,6 +1426,12 @@ func (m *MatchManager) Stop() {
 	for _, am := range m.matches {
 		list = append(list, am)
 	}
+	for id, offer := range m.rematchOffers {
+		if offer.timer != nil {
+			offer.timer.Stop()
+		}
+		delete(m.rematchOffers, id)
+	}
 	m.mu.Unlock()
 
 	for _, am := range list {
@@ -1367,8 +1468,16 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 				m.logger.Error("persist_bot_only_match_failed", "match_id", am.id, "error", err)
 			}
 		}
+	} else if am.isFreeGame {
+		if m.pool != nil {
+			if err := m.settleFreeMatch(ctx, am, res, stateJSON, whiteMs, blackMs); err != nil {
+				am.finished = false
+				m.resetTurnTimerLocked(am)
+				return err
+			}
+		}
 	} else if am.botUserID > 0 && am.humanUserID > 0 {
-		humanPayout, err := m.settleBotVsHumanMatch(ctx, am, res, stateJSON, whiteMs, blackMs)
+		humanPayout, isTestNow, err := m.settleBotVsHumanMatch(ctx, am, res, stateJSON, whiteMs, blackMs)
 		if err != nil {
 			am.finished = false
 			m.resetTurnTimerLocked(am)
@@ -1379,12 +1488,14 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 		} else if res.WinnerID == am.humanUserID {
 			payoutByPlayer[am.humanUserID] = humanPayout.StringFixed(moneyScale)
 		}
-		m.mu.Lock()
-		settler := m.houseMatchSettler
-		m.mu.Unlock()
-		if settler != nil {
-			if settleErr := settler(ctx, am.id, am.gameCode, am.humanUserID, am.botUserID, am.stake, humanPayout); settleErr != nil {
-				m.logger.Error("house_match_settler_failed", "match_id", am.id, "error", settleErr)
+		if !am.isTestMatch && !isTestNow {
+			m.mu.Lock()
+			settler := m.houseMatchSettler
+			m.mu.Unlock()
+			if settler != nil {
+				if settleErr := settler(ctx, am.id, am.gameCode, am.humanUserID, am.botUserID, am.stake, humanPayout); settleErr != nil {
+					m.logger.Error("house_match_settler_failed", "match_id", am.id, "error", settleErr)
+				}
 			}
 		}
 	} else if am.tournamentID > 0 {
@@ -1422,6 +1533,30 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 		}
 	}
 
+	if !am.isBotOnly && m.pool != nil {
+		m.processReferralTicketsAfterMatch(ctx, am.playerIDs)
+	}
+
+	var shareCardURL, shareBotLink string
+	if !am.isBotOnly && !am.isTestMatch && !res.IsDraw && res.WinnerID > 0 && res.WinnerID != am.botUserID {
+		m.mu.Lock()
+		creator := m.shareCardCreator
+		m.mu.Unlock()
+		if creator != nil {
+			winDec, _ := decimal.NewFromString(payoutByPlayer[res.WinnerID])
+			cardIsFree := am.isFreeGame || winDec.IsZero()
+			if cardIsFree {
+				winDec = decimal.Zero
+			}
+			if u, b, shareErr := creator(ctx, res.WinnerID, "", am.gameCode, winDec, cardIsFree); shareErr != nil {
+				m.logger.Error("create_victory_share_card_failed", "match_id", am.id, "winner_id", res.WinnerID, "error", shareErr)
+			} else {
+				shareCardURL = u
+				shareBotLink = b
+			}
+		}
+	}
+
 	spectators := make([]int64, 0, len(am.spectators))
 	for specID := range am.spectators {
 		spectators = append(spectators, specID)
@@ -1433,17 +1568,23 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 	broadcaster, callback := m.getHooks()
 	if broadcaster != nil {
 		for _, uid := range am.playerIDs {
-			broadcaster.SendToUser(uid, FinishedMessage{
+			msg := FinishedMessage{
 				Type:        "match_finished",
 				MatchID:     am.id,
 				GameCode:    am.gameCode,
 				Result:      res,
 				Reason:      reason,
 				Payout:      payoutByPlayer[uid],
+				IsFreeGame:  am.isFreeGame,
 				RNGSeedHash: am.rngSeedHash,
 				RNGSeed:     am.rngSeed,
 				State:       am.game.StateForPlayer(uid),
-			})
+			}
+			if !res.IsDraw && uid == res.WinnerID {
+				msg.ShareCardURL = shareCardURL
+				msg.ShareBotLink = shareBotLink
+			}
+			broadcaster.SendToUser(uid, msg)
 		}
 		if len(spectators) > 0 {
 			specState := am.game.StateForPlayer(0)
@@ -1455,6 +1596,7 @@ func (m *MatchManager) finishMatchLocked(ctx context.Context, am *activeMatch, r
 					Result:      res,
 					Reason:      reason,
 					Payout:      "0.000000000",
+					IsFreeGame:  am.isFreeGame,
 					RNGSeedHash: am.rngSeedHash,
 					RNGSeed:     am.rngSeed,
 					State:       specState,
@@ -1504,31 +1646,37 @@ func (m *MatchManager) settleDraw(ctx context.Context, am *activeMatch, stateJSO
 	return tx.Commit(ctx)
 }
 
-func (m *MatchManager) settleBotVsHumanMatch(ctx context.Context, am *activeMatch, res Result, stateJSON json.RawMessage, whiteMs int64, blackMs int64) (decimal.Decimal, error) {
+func (m *MatchManager) settleBotVsHumanMatch(ctx context.Context, am *activeMatch, res Result, stateJSON json.RawMessage, whiteMs int64, blackMs int64) (decimal.Decimal, bool, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
-		return decimal.Zero, fmt.Errorf("begin bot-vs-human settle tx: %w", err)
+		return decimal.Zero, false, fmt.Errorf("begin bot-vs-human settle tx: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
 
+	var isTestNow bool
+	if err := tx.QueryRow(ctx, `SELECT is_test FROM users WHERE id = $1`, am.humanUserID).Scan(&isTestNow); err != nil {
+		return decimal.Zero, false, fmt.Errorf("check human test flag: %w", err)
+	}
+	markTest := am.isTestMatch || isTestNow
+
 	humanPayout := decimal.Zero
 	commission := decimal.Zero
 	if res.IsDraw {
 		if err := m.walletService.RefundStakeTx(ctx, tx, am.humanUserID, am.stake, am.id); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 		humanPayout = am.stake
 		if _, err := tx.Exec(ctx, `
 			UPDATE matches
-			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = NULL, is_draw = TRUE, finished_at = NOW()
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = NULL, is_draw = TRUE, is_test_match = (is_test_match OR $6), finished_at = NOW()
 			WHERE id = $5
-		`, statusFinished, stateJSON, whiteMs, blackMs, am.id); err != nil {
-			return decimal.Zero, err
+		`, statusFinished, stateJSON, whiteMs, blackMs, am.id, markTest); err != nil {
+			return decimal.Zero, false, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE match_players SET payout_amount = $1 WHERE match_id = $2 AND user_id = $3`, am.stake.StringFixed(moneyScale), am.id, am.humanUserID); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 	} else if res.WinnerID == am.humanUserID {
 		pot := am.stake.Mul(decimalTwo)
@@ -1536,51 +1684,51 @@ func (m *MatchManager) settleBotVsHumanMatch(ctx context.Context, am *activeMatc
 		humanPayout = pot.Sub(commission)
 
 		if err := m.walletService.ConsumeLockedTx(ctx, tx, am.humanUserID, am.stake, "bet", am.id); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 		if err := m.walletService.CreditBonusTxWithKey(ctx, tx, am.humanUserID, humanPayout, "win", am.id, fmt.Sprintf("match:%d:win:%d", am.id, am.humanUserID)); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 		if res.WagerEligible {
 			if err := m.walletService.ReduceWagerTx(ctx, tx, am.humanUserID, am.stake); err != nil {
-				return decimal.Zero, err
+				return decimal.Zero, false, err
 			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE matches
-			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = $5, winner_id = $6, finished_at = NOW()
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = $5, winner_id = $6, is_test_match = (is_test_match OR $8), finished_at = NOW()
 			WHERE id = $7
-		`, statusFinished, stateJSON, whiteMs, blackMs, commission.StringFixed(moneyScale), am.humanUserID, am.id); err != nil {
-			return decimal.Zero, err
+		`, statusFinished, stateJSON, whiteMs, blackMs, commission.StringFixed(moneyScale), am.humanUserID, am.id, markTest); err != nil {
+			return decimal.Zero, false, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE match_players SET payout_amount = $1 WHERE match_id = $2 AND user_id = $3`, humanPayout.StringFixed(moneyScale), am.id, am.humanUserID); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 	} else {
 		if err := m.walletService.ConsumeLockedTx(ctx, tx, am.humanUserID, am.stake, "bet", am.id); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 		if res.WagerEligible {
 			if err := m.walletService.ReduceWagerTx(ctx, tx, am.humanUserID, am.stake); err != nil {
-				return decimal.Zero, err
+				return decimal.Zero, false, err
 			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE matches
-			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = $5, finished_at = NOW()
+			SET status = $1, game_state = $2, white_time_ms = $3, black_time_ms = $4, commission_amount = 0, winner_id = $5, is_test_match = (is_test_match OR $7), finished_at = NOW()
 			WHERE id = $6
-		`, statusFinished, stateJSON, whiteMs, blackMs, am.botUserID, am.id); err != nil {
-			return decimal.Zero, err
+		`, statusFinished, stateJSON, whiteMs, blackMs, am.botUserID, am.id, markTest); err != nil {
+			return decimal.Zero, false, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE match_players SET payout_amount = 0 WHERE match_id = $1 AND user_id = $2`, am.id, am.humanUserID); err != nil {
-			return decimal.Zero, err
+			return decimal.Zero, false, err
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return decimal.Zero, fmt.Errorf("commit bot-vs-human settle: %w", err)
+		return decimal.Zero, false, fmt.Errorf("commit bot-vs-human settle: %w", err)
 	}
-	return humanPayout, nil
+	return humanPayout, markTest, nil
 }
 
 func (m *MatchManager) persistWinnerOutcome(ctx context.Context, matchID int64, winnerID int64, loserID int64, stateJSON json.RawMessage, whiteMs int64, blackMs int64, commission decimal.Decimal, payout decimal.Decimal) error {

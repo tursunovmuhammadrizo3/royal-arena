@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 //go:embed start-banner.jpg
@@ -153,6 +155,20 @@ func NewHandler(cfg Config, logger *slog.Logger) *Handler {
 
 func (h *Handler) SetRefResolver(resolver RefResolver) {
 	h.refResolver = resolver
+}
+
+func (h *Handler) SendMessage(ctx context.Context, chatID int64, text string) error {
+	if h == nil || h.cfg.BotToken == "" || chatID == 0 {
+		return nil
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil
+	}
+	return h.postTelegramJSON(ctx, "sendMessage", map[string]any{
+		"chat_id": chatID,
+		"text":    trimmed,
+	})
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -393,8 +409,10 @@ func parseInlineQuery(raw string) (gameFilter string, stakeText string) {
 			gameFilter = "poker"
 		default:
 			normalizedNum := strings.ReplaceAll(clean, ",", ".")
-			if val, err := strconv.ParseFloat(normalizedNum, 64); err == nil && val > 0 && val <= 10000 {
-				stakeText = strconv.FormatFloat(val, 'f', -1, 64)
+			minStake := decimal.RequireFromString("0.1")
+			maxStake := decimal.RequireFromString("10000")
+			if val, err := decimal.NewFromString(normalizedNum); err == nil && val.GreaterThanOrEqual(minStake) && val.LessThanOrEqual(maxStake) {
+				stakeText = val.String()
 			}
 		}
 	}

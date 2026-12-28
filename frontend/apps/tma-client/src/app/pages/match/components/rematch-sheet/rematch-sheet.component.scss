@@ -203,3 +203,23 @@
   text-align: center;
   color: var(--accent-gold);
 }
+
+.rm-offer-alert {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(20, 117, 225, 0.18);
+  border: 1px solid rgba(20, 117, 225, 0.42);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rm-offer-sec {
+  color: #00E701;
+  font-weight: 900;
+  flex-shrink: 0;
+}

@@ -27,7 +27,7 @@ import {
   parseNanoTon,
 } from '@shared';
 import { environment } from '../../../environments/environment';
-import { extractErrorMessage } from '../../core/errors';
+import { extractErrorCode, extractErrorMessage } from '../../core/errors';
 import { GameIconComponent } from '../../core/game-icon.component';
 import { resolveGameCodeFromSlug } from '../../core/game-routes';
 import { calcDuelPayout, compareTon } from '../../core/money';
@@ -41,8 +41,10 @@ type ChessTimeFilter = 'all' | '180' | '300' | '600';
 type StakeFilter = 'all' | 'low' | 'mid' | 'high';
 type HistoryScope = 'all' | 'mine';
 
-const CREATE_STAKES = ['0.5', '1', '2', '5', '10', '25'];
-const QUICK_STAKES = ['0.5', '1', '5', '10'];
+const MIN_STAKE_TON = '0.1';
+const MIN_STAKE_NANO = 100_000_000n;
+const CREATE_STAKES = ['0.1', '0.25', '0.5', '1', '2', '5'];
+const QUICK_STAKES = ['0.1', '0.25', '0.5', '1'];
 const TIME_CONTROLS = [
   { sec: 180, filter: '180' as ChessTimeFilter, labelKey: 'gamelobby.time_3', kind: 'bolt' as const },
   { sec: 300, filter: '300' as ChessTimeFilter, labelKey: 'gamelobby.time_5', kind: 'flame' as const },
@@ -119,14 +121,17 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
   readonly nowMs = signal<number>(Date.now());
 
   readonly createSheetOpen = signal<boolean>(false);
+  readonly createIsFree = signal<boolean>(false);
   readonly createStake = signal<string>('1');
   readonly createTimeSec = signal<number>(300);
 
   readonly privateSheetOpen = signal<boolean>(false);
+  readonly privateIsFree = signal<boolean>(false);
   readonly privateStake = signal<string>('1');
   readonly privateTimeSec = signal<number>(300);
   readonly createdPrivateCode = signal<string>('');
   readonly privateStakeDisplay = signal<string>('1');
+  readonly privateCreatedIsFree = signal<boolean>(false);
   readonly joinCodeInput = signal<string>('');
 
   readonly fairPlayItem = signal<GameHistoryItem | null>(null);
@@ -157,22 +162,27 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       : this.i18n.t('lobby.tables_count', { count });
   });
 
-  readonly firstOpenPokerTable = computed(
-    () => this.pokerTables().find((t) => t.occupied_seats < t.max_seats) ?? null,
-  );
+  readonly hasZeroBalance = computed(() => (parseNanoTon(this.session.balanceText()) ?? 0n) === 0n);
+
+  readonly firstOpenPokerTable = computed(() => {
+    const tables = this.pokerTables().filter((t) => t.occupied_seats < t.max_seats);
+    if (this.hasZeroBalance()) {
+      return tables.find((t) => t.is_free_game) ?? tables[0] ?? null;
+    }
+    return tables[0] ?? null;
+  });
 
   readonly filteredPokerTables = computed(() => {
     const filter = this.pokerFilter();
-    const tables = this.pokerTables();
+    let tables = [...this.pokerTables()];
     if (filter === '5') {
-      return tables.filter((t) => t.max_seats === 5);
+      tables = tables.filter((t) => t.max_seats === 5);
+    } else if (filter === '9') {
+      tables = tables.filter((t) => t.max_seats === 9);
+    } else if (filter === 'open') {
+      tables = tables.filter((t) => t.occupied_seats < t.max_seats);
     }
-    if (filter === '9') {
-      return tables.filter((t) => t.max_seats === 9);
-    }
-    if (filter === 'open') {
-      return tables.filter((t) => t.occupied_seats < t.max_seats);
-    }
+    tables.sort((a, b) => Number(Boolean(b.is_free_game)) - Number(Boolean(a.is_free_game)));
     return tables;
   });
 
@@ -229,9 +239,13 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       this.liveMatches.set([]);
       this.historyItems.set([]);
       const stakeParam = this.route.snapshot.queryParamMap.get('stake')?.trim() ?? '';
-      if (stakeParam && Number(stakeParam) > 0) {
-        this.createStake.set(stakeParam);
-        this.privateStake.set(stakeParam);
+      if (stakeParam) {
+        const parsedStake = parseNanoTon(stakeParam);
+        if (parsedStake !== null && parsedStake > 0n) {
+          const normalizedStake = parsedStake < MIN_STAKE_NANO ? MIN_STAKE_TON : stakeParam;
+          this.createStake.set(normalizedStake);
+          this.privateStake.set(normalizedStake);
+        }
       }
       void this.loadOpenTables(false);
       void this.loadLiveMatches(true);
@@ -311,6 +325,7 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       }
       return;
     }
+    this.createIsFree.set(false);
     this.createStake.set('1');
     this.createTimeSec.set(300);
     this.createSheetOpen.set(true);
@@ -321,10 +336,50 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       return;
     }
     this.telegram.haptic('light');
+    this.privateIsFree.set(false);
     this.privateStake.set('1');
     this.privateTimeSec.set(300);
     this.createdPrivateCode.set('');
+    this.privateCreatedIsFree.set(false);
     this.privateSheetOpen.set(true);
+  }
+
+  selectCreateFree(): void {
+    if (this.session.freeGamesRemaining() <= 0) {
+      this.session.openFreeLimitSheet();
+      return;
+    }
+    this.telegram.haptic('light');
+    this.createIsFree.set(true);
+  }
+
+  selectCreateStake(stake: string): void {
+    this.telegram.haptic('light');
+    this.createIsFree.set(false);
+    this.createStake.set(stake);
+  }
+
+  selectPrivateFree(): void {
+    if (this.session.freeGamesRemaining() <= 0) {
+      this.session.openFreeLimitSheet();
+      return;
+    }
+    this.telegram.haptic('light');
+    this.privateIsFree.set(true);
+  }
+
+  selectPrivateStake(stake: string): void {
+    this.telegram.haptic('light');
+    this.privateIsFree.set(false);
+    this.privateStake.set(stake);
+  }
+
+  formatChips(raw: string): string {
+    const num = Number(raw);
+    if (!Number.isFinite(num)) {
+      return raw;
+    }
+    return Math.round(num).toLocaleString('ru-RU');
   }
 
   seatDots(maxSeats: number): number[] {
@@ -362,6 +417,22 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
     return preview?.netPayout ?? formatTon(table.stake_amount, 2);
   }
 
+  isBelowMinStake(stakeRaw: string): boolean {
+    const nano = parseNanoTon(stakeRaw.trim());
+    return nano === null || nano < MIN_STAKE_NANO;
+  }
+
+  onStakeInputChange(value: string | number | null | undefined, target: 'create' | 'private'): void {
+    const normalized = value === null || value === undefined ? '' : String(value);
+    if (target === 'create') {
+      this.createIsFree.set(false);
+      this.createStake.set(normalized);
+      return;
+    }
+    this.privateIsFree.set(false);
+    this.privateStake.set(normalized);
+  }
+
   isInsufficient(stakeRaw: string): boolean {
     if (!isPositiveTon(stakeRaw)) {
       return false;
@@ -375,6 +446,7 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
     }
     const code = this.gameCode();
     try {
+      void this.session.refreshProfile();
       if (code === 'poker') {
         const resp = await firstValueFrom(
           this.api.get<ItemsResponse<PokerTableSummary>>('/api/v1/poker/tables'),
@@ -446,14 +518,27 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
   }
 
   async submitCreateTable(): Promise<void> {
-    const stake = this.createStake().trim();
-    if (!isPositiveTon(stake)) {
-      this.toast.error(this.i18n.t('lobby.stake_positive'));
+    const isFree = this.createIsFree();
+    if (isFree && this.session.freeGamesRemaining() <= 0) {
+      this.createSheetOpen.set(false);
+      this.session.openFreeLimitSheet();
       return;
+    }
+    const stake = isFree ? '0' : this.createStake().trim();
+    if (!isFree) {
+      if (!isPositiveTon(stake)) {
+        this.toast.error(this.i18n.t('lobby.stake_positive'));
+        return;
+      }
+      if (this.isBelowMinStake(stake)) {
+        this.toast.error(this.i18n.t('lobby.stake_min_error'));
+        return;
+      }
     }
     const payload: CreateTableRequest = {
       game_code: this.gameCode(),
       stake_amount: stake,
+      is_free_game: isFree,
       ...(this.isChess() ? { time_control_sec: this.createTimeSec() } : {}),
     };
     this.submitting.set(true);
@@ -463,13 +548,20 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       );
       this.telegram.haptic('success');
       this.toast.success(
-        this.i18n.t('lobby.table_created', { game: this.gameTitle(), id: created.id }),
+        isFree
+          ? `Бесплатный стол создан (#${created.id}).`
+          : this.i18n.t('lobby.table_created', { game: this.gameTitle(), id: created.id }),
       );
       this.createSheetOpen.set(false);
-      await Promise.all([this.loadOpenTables(true), this.session.refreshWallet()]);
+      await Promise.all([this.loadOpenTables(true), this.session.refreshWallet(), this.session.refreshProfile()]);
     } catch (err) {
-      this.telegram.haptic('error');
-      this.toast.error(extractErrorMessage(err, this.i18n.t('lobby.table_create_error')));
+      if (extractErrorCode(err) === 'FREE_GAMES_LIMIT_REACHED') {
+        this.createSheetOpen.set(false);
+        this.session.openFreeLimitSheet();
+      } else {
+        this.telegram.haptic('error');
+        this.toast.error(extractErrorMessage(err, this.i18n.t('lobby.table_create_error')));
+      }
     } finally {
       this.submitting.set(false);
     }
@@ -483,11 +575,19 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       );
       this.session.activeMatch.set(match);
       this.telegram.haptic('success');
-      await Promise.all([this.session.refreshWallet(), this.session.refreshActiveMatches()]);
+      await Promise.all([
+        this.session.refreshWallet(),
+        this.session.refreshProfile(),
+        this.session.refreshActiveMatches(),
+      ]);
       await this.router.navigate(['/match', match.id]);
     } catch (err) {
-      this.telegram.haptic('error');
-      this.toast.error(extractErrorMessage(err, this.i18n.t('lobby.join_error')));
+      if (extractErrorCode(err) === 'FREE_GAMES_LIMIT_REACHED') {
+        this.session.openFreeLimitSheet();
+      } else {
+        this.telegram.haptic('error');
+        this.toast.error(extractErrorMessage(err, this.i18n.t('lobby.join_error')));
+      }
     } finally {
       this.submitting.set(false);
     }
@@ -522,14 +622,27 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
   }
 
   async createPrivateRoom(): Promise<void> {
-    const stake = this.privateStake().trim();
-    if (!isPositiveTon(stake)) {
-      this.toast.error(this.i18n.t('lobby.stake_positive'));
+    const isFree = this.privateIsFree();
+    if (isFree && this.session.freeGamesRemaining() <= 0) {
+      this.privateSheetOpen.set(false);
+      this.session.openFreeLimitSheet();
       return;
+    }
+    const stake = isFree ? '0' : this.privateStake().trim();
+    if (!isFree) {
+      if (!isPositiveTon(stake)) {
+        this.toast.error(this.i18n.t('lobby.stake_positive'));
+        return;
+      }
+      if (this.isBelowMinStake(stake)) {
+        this.toast.error(this.i18n.t('lobby.stake_min_error'));
+        return;
+      }
     }
     const payload: CreateTableRequest = {
       game_code: this.gameCode(),
       stake_amount: stake,
+      is_free_game: isFree,
       ...(this.isChess() ? { time_control_sec: this.privateTimeSec() } : {}),
     };
     this.submitting.set(true);
@@ -539,12 +652,18 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
       );
       this.telegram.haptic('success');
       this.createdPrivateCode.set(created.invite_code ?? '');
-      this.privateStakeDisplay.set(created.stake_amount);
+      this.privateStakeDisplay.set(isFree ? '0' : created.stake_amount);
+      this.privateCreatedIsFree.set(isFree);
       this.toast.success(this.i18n.t('lobby.private_created'));
-      await Promise.all([this.loadOpenTables(true), this.session.refreshWallet()]);
+      await Promise.all([this.loadOpenTables(true), this.session.refreshWallet(), this.session.refreshProfile()]);
     } catch (err) {
-      this.telegram.haptic('error');
-      this.toast.error(extractErrorMessage(err, this.i18n.t('lobby.private_error')));
+      if (extractErrorCode(err) === 'FREE_GAMES_LIMIT_REACHED') {
+        this.privateSheetOpen.set(false);
+        this.session.openFreeLimitSheet();
+      } else {
+        this.telegram.haptic('error');
+        this.toast.error(extractErrorMessage(err, this.i18n.t('lobby.private_error')));
+      }
     } finally {
       this.submitting.set(false);
     }
@@ -588,11 +707,13 @@ export class GameLobbyComponent implements OnInit, OnDestroy {
     if (!url) {
       return;
     }
-    const text = this.i18n.t('lobby.invite_share_text', {
-      game: this.gameTitle(),
-      amount: formatTon(this.privateStakeDisplay()),
-      code: this.createdPrivateCode(),
-    });
+    const text = this.privateCreatedIsFree()
+      ? `Приглашение на бесплатную дуэль ${this.gameTitle()} (0 TON)! Код: ${this.createdPrivateCode()}`
+      : this.i18n.t('lobby.invite_share_text', {
+          game: this.gameTitle(),
+          amount: formatTon(this.privateStakeDisplay()),
+          code: this.createdPrivateCode(),
+        });
     this.telegram.haptic('light');
     this.telegram.shareLink(url, text);
   }

@@ -7,6 +7,7 @@ import {
   SplashScreenComponent,
   ThemeService,
   ToastContainerComponent,
+  ToastService,
   TonPipe,
   TranslatePipe,
   TranslateService,
@@ -19,6 +20,8 @@ import { environment } from '../environments/environment';
 import { isSpectatorWsState } from './core/game-routes';
 import { SessionService } from './core/session.service';
 import { TelegramService } from './core/telegram.service';
+import { FreeLimitSheetComponent } from './shared/free-limit-sheet.component';
+import { OnboardingOverlayComponent } from './shared/onboarding-overlay.component';
 import { TermsGateComponent } from './shared/terms-gate.component';
 
 interface BalanceDeltaToast {
@@ -39,6 +42,8 @@ interface BalanceDeltaToast {
     ToastContainerComponent,
     SplashScreenComponent,
     TermsGateComponent,
+    OnboardingOverlayComponent,
+    FreeLimitSheetComponent,
     UserAvatarComponent,
     TonPipe,
     TranslatePipe,
@@ -46,6 +51,10 @@ interface BalanceDeltaToast {
   template: `
     <app-toast-container />
     <app-splash-screen [visible]="showSplash()" />
+    <app-free-limit-sheet />
+    @if (session.needsOnboarding()) {
+      <app-onboarding-overlay />
+    }
 
     @if (session.authState() === 'dev_login' && showDevControls()) {
       <main class="shell-outer">
@@ -689,6 +698,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private readonly telegram = inject(TelegramService);
   private readonly themeService = inject(ThemeService);
   private readonly i18n = inject(TranslateService);
+  private readonly toast = inject(ToastService);
   readonly session = inject(SessionService);
   readonly ws = inject(WsService);
 
@@ -764,6 +774,37 @@ export class AppComponent implements OnInit, OnDestroy {
       if (diff !== 0n) {
         this.showBalanceDelta(diff);
       }
+    });
+
+    effect(() => {
+      const accepted = this.ws.lastRematchAccepted();
+      if (!accepted || !accepted.new_match_id || this.session.authState() !== 'authenticated') {
+        return;
+      }
+      const target = `/match/${accepted.new_match_id}`;
+      this.ws.clearRematchSignals();
+      this.ws.clearMatchSignals();
+      this.telegram.haptic('success');
+      if (!this.router.url.startsWith(target)) {
+        void this.router.navigate(['/match', accepted.new_match_id]);
+      }
+    });
+
+    effect(() => {
+      const offer = this.ws.lastRematchOffer();
+      if (!offer || this.session.authState() !== 'authenticated') {
+        return;
+      }
+      if (offer.from_user_id === this.session.user()?.id) {
+        return;
+      }
+      const matchRoute = `/match/${offer.match_id}`;
+      if (this.router.url.startsWith(matchRoute)) {
+        return;
+      }
+      const name = offer.from_username ? `@${offer.from_username.replace(/^@+/, '')}` : 'Соперник';
+      this.toast.info(`${name} предлагает реванш!`);
+      this.ws.lastRematchOffer.set(null);
     });
   }
 

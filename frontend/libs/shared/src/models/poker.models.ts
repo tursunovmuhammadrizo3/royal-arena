@@ -28,6 +28,7 @@ export interface PokerTableSummary {
   turn_seconds: number;
   time_bank_seconds: number;
   is_active: boolean;
+  is_free_game?: boolean;
   occupied_seats: number;
   active_players: number;
   hand_number: number;
@@ -100,6 +101,7 @@ export interface PokerState {
   turn_seconds: number;
   time_bank_seconds: number;
   is_active: boolean;
+  is_free_game?: boolean;
   hand_number: number;
   hand_active: boolean;
   street: PokerStreet;

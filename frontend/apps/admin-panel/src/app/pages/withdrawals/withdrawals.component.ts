@@ -108,7 +108,12 @@ const PRESET_REJECT_REASONS = [
                   <tr>
                     <td class="admin-mono text-xs text-[var(--text-muted)]">#{{ item.id }}</td>
                     <td>
-                      <p class="font-semibold text-[var(--text-primary)]">{{ item.username || ('Foydalanuvchi #' + item.user_id) }}</p>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <p class="font-semibold text-[var(--text-primary)]">{{ item.username || ('Foydalanuvchi #' + item.user_id) }}</p>
+                        @if (item.is_test) {
+                          <span class="pill pill-gold">SINOV</span>
+                        }
+                      </div>
                       <p class="admin-mono text-[11px] text-[var(--text-muted)]">UID: {{ item.user_id }}</p>
                     </td>
                     <td class="num font-bold text-[var(--accent-gold)] whitespace-nowrap">

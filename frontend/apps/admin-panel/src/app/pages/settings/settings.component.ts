@@ -9,6 +9,7 @@ import {
   formatEditableDecimal,
   isValidDecimalInput,
 } from '../../core/format';
+import { AdminResetCardComponent } from '../../shared/admin-reset-card.component';
 import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.component';
 
 interface EditableGameRow {
@@ -26,13 +27,13 @@ interface SettingFieldDef {
   label: string;
   hint: string;
   suffix: string;
-  isPct: boolean;
+  kind: 'money' | 'pct' | 'int';
 }
 
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [FormsModule, AdminSkeletonRowComponent],
+  imports: [FormsModule, AdminResetCardComponent, AdminSkeletonRowComponent],
   template: `
     <section class="admin-page">
       <div class="admin-page-head">
@@ -91,7 +92,7 @@ interface SettingFieldDef {
                       [name]="field.key"
                       [(ngModel)]="settingsForm[field.key]"
                       class="admin-input num"
-                      [placeholder]="field.isPct ? '0.00' : '0.00'"
+                      [placeholder]="field.kind === 'pct' ? '0.00' : field.kind === 'int' ? '0' : '0.00'"
                     />
                     <span class="admin-input-suffix">{{ field.suffix }}</span>
                   </div>
@@ -255,6 +256,8 @@ interface SettingFieldDef {
           </table>
         </div>
       </div>
+
+      <app-admin-reset-card (resetCompleted)="loadAll()" />
     </section>
   `,
 })
@@ -268,42 +271,105 @@ export class SettingsComponent implements OnInit {
       label: 'Minimal depozit',
       hint: 'Hisobni to‘ldirish uchun eng kichik summa',
       suffix: 'TON',
-      isPct: false,
+      kind: 'money',
     },
     {
       key: 'min_withdraw',
       label: 'Minimal pul yechish',
       hint: 'Chiqim so‘rovi uchun ruxsat etilgan eng kichik summa',
       suffix: 'TON',
-      isPct: false,
+      kind: 'money',
+    },
+    {
+      key: 'min_stake_ton',
+      label: 'Minimal stavka (TON)',
+      hint: 'Barcha o‘yinlar uchun qat’iy pastki chegara (min 0.1 TON)',
+      suffix: 'TON',
+      kind: 'money',
     },
     {
       key: 'referral_pct',
       label: 'Referral foizi',
       hint: 'Taklif qilingan o‘yinchi komissiyasidan ulush (0–100%)',
       suffix: '%',
-      isPct: true,
+      kind: 'pct',
     },
     {
       key: 'cashback_pct',
       label: 'Haftalik cashback',
       hint: 'Sof zarar uchun haftalik qaytarim foizi (0–100%)',
       suffix: '%',
-      isPct: true,
+      kind: 'pct',
     },
     {
       key: 'auto_withdraw_limit',
       label: 'Avto-chiqim limiti',
       hint: 'Bu miqdorgacha Hot Wallet avtomatik yuboradi',
       suffix: 'TON',
-      isPct: false,
+      kind: 'money',
     },
     {
       key: 'hot_wallet_max_balance',
       label: 'Hot Wallet max balans',
       hint: 'Xavfsizlik chegarasi; oshganda Dashboard ogohlantiradi',
       suffix: 'TON',
-      isPct: false,
+      kind: 'money',
+    },
+    {
+      key: 'human_matchmaking_wait_min_sec',
+      label: 'Odam kutish min',
+      hint: 'Bot ulashdan oldin haqiqiy raqibni kutish (min, 0–300)',
+      suffix: 'son',
+      kind: 'int',
+    },
+    {
+      key: 'human_matchmaking_wait_max_sec',
+      label: 'Odam kutish max',
+      hint: 'Bot ulashdan oldin haqiqiy raqibni kutish (max, 0–300)',
+      suffix: 'son',
+      kind: 'int',
+    },
+    {
+      key: 'bots_min_online_night',
+      label: 'Tungi onlayn botlar (min)',
+      hint: 'Tungi soatlarda (02:00–07:59 UTC+5) faol botlar soni (0–100)',
+      suffix: 'ta',
+      kind: 'int',
+    },
+    {
+      key: 'bots_max_online_peak',
+      label: 'Pik onlayn botlar (max)',
+      hint: 'Kechki pik vaqtda (18:00–01:59 UTC+5) faol botlar soni (0–100)',
+      suffix: 'ta',
+      kind: 'int',
+    },
+    {
+      key: 'bots_shark_max_apex_wins',
+      label: 'Anti-Shark max Apex g‘alaba',
+      hint: 'Ketma-ket Apex g‘alabalar sonidan keyin botlardan ajratish',
+      suffix: 'ta',
+      kind: 'int',
+    },
+    {
+      key: 'bots_shark_max_net_profit',
+      label: 'Anti-Shark max sof foyda',
+      hint: 'Botlarga qarshi ushbu sof foydadan keyin bloklash (TON)',
+      suffix: 'TON',
+      kind: 'money',
+    },
+    {
+      key: 'free_daily_games_limit',
+      label: 'Kunlik bepul o‘yinlar limiti',
+      hint: 'Har bir o‘yinchi uchun kunlik bepul o‘yinlar soni (0–100)',
+      suffix: 'ta',
+      kind: 'int',
+    },
+    {
+      key: 'story_share_min_poker_win_ton',
+      label: 'Story ulashish uchun min Poker yutug‘i (TON)',
+      hint: 'Pokerda Story ulashish tugmasi chiqishi uchun minimal yutuq',
+      suffix: 'TON',
+      kind: 'money',
     },
   ];
 
@@ -361,12 +427,7 @@ export class SettingsComponent implements OnInit {
         firstValueFrom(this.api.get<Record<string, string>>('/api/admin/settings')),
         firstValueFrom(this.api.get<ItemsResponse<GameConfig>>('/api/admin/games')),
       ]);
-      const loadedSettings = this.emptySettingsMap();
-      for (const field of this.settingFields) {
-        loadedSettings[field.key] = field.isPct
-          ? (settings[field.key] ?? '')
-          : formatEditableDecimal(settings[field.key]);
-      }
+      const loadedSettings = this.syncSettingsMap(settings);
       this.settingsForm = { ...loadedSettings };
       this.originalSettings = { ...loadedSettings };
 
@@ -397,9 +458,15 @@ export class SettingsComponent implements OnInit {
     const payload: Record<string, string> = {};
     for (const field of this.settingFields) {
       const raw = (this.settingsForm[field.key] ?? '').trim();
-      const valid = field.isPct
-        ? isValidDecimalInput(raw, { maxScale: 2, maxInteger: 100n })
-        : isValidDecimalInput(raw);
+      let valid = false;
+      if (field.kind === 'pct') {
+        valid = isValidDecimalInput(raw, { maxScale: 2, maxInteger: 100n });
+      } else if (field.kind === 'int') {
+        const parsed = Number(raw);
+        valid = /^\d+$/.test(raw) && Number.isInteger(parsed) && parsed >= 0 && parsed <= 10000;
+      } else {
+        valid = isValidDecimalInput(raw);
+      }
       if (!valid) {
         this.error.set(`«${field.label}» qiymati noto‘g‘ri kiritilgan.`);
         return;
@@ -407,15 +474,38 @@ export class SettingsComponent implements OnInit {
       payload[field.key] = raw;
     }
 
+    const minStakeCmp = compareDecimals(payload['min_stake_ton'], '0.1');
+    if (minStakeCmp === null || minStakeCmp < 0) {
+      this.error.set('Minimal stavka 0.1 TON.');
+      return;
+    }
+    const waitMin = Number(payload['human_matchmaking_wait_min_sec']);
+    const waitMax = Number(payload['human_matchmaking_wait_max_sec']);
+    if (waitMax < waitMin || waitMax > 300) {
+      this.error.set('Odam kutish oralig‘i noto‘g‘ri (0–300, max >= min bo‘lishi kerak).');
+      return;
+    }
+    const botNight = Number(payload['bots_min_online_night']);
+    const botPeak = Number(payload['bots_max_online_peak']);
+    if (botPeak > 100 || botNight > 100 || botPeak < botNight) {
+      this.error.set('Onlayn botlar oralig‘i noto‘g‘ri (0–100, pik >= tun bo‘lishi kerak).');
+      return;
+    }
+    const sharkWins = Number(payload['bots_shark_max_apex_wins']);
+    if (sharkWins < 1 || sharkWins > 100) {
+      this.error.set('Anti-Shark max Apex g‘alaba 1 dan 100 gacha bo‘lishi kerak.');
+      return;
+    }
+    const freeLimit = Number(payload['free_daily_games_limit']);
+    if (freeLimit < 0 || freeLimit > 100) {
+      this.error.set('Kunlik bepul o‘yinlar limiti 0 dan 100 gacha bo‘lishi kerak.');
+      return;
+    }
+
     this.savingSettings.set(true);
     try {
       const updated = await firstValueFrom(this.api.patch<Record<string, string>>('/api/admin/settings', payload));
-      const synced = this.emptySettingsMap();
-      for (const field of this.settingFields) {
-        synced[field.key] = field.isPct
-          ? (updated[field.key] ?? '')
-          : formatEditableDecimal(updated[field.key]);
-      }
+      const synced = this.syncSettingsMap(updated);
       this.settingsForm = { ...synced };
       this.originalSettings = { ...synced };
       this.toast.success('Tizim sozlamalari saqlandi.');
@@ -437,6 +527,11 @@ export class SettingsComponent implements OnInit {
     }
     if (!isValidDecimalInput(minStake, { positive: true }) || !isValidDecimalInput(maxStake, { positive: true })) {
       this.error.set(`${this.gameLabel(row.code)}: stavka qiymatlari musbat son bo‘lishi kerak.`);
+      return;
+    }
+    const minFloor = compareDecimals(minStake, '0.1');
+    if (minFloor === null || minFloor < 0) {
+      this.error.set(`${this.gameLabel(row.code)}: minimal stavka 0.1 TON.`);
       return;
     }
     const maxVsMin = compareDecimals(maxStake, minStake);
@@ -474,14 +569,32 @@ export class SettingsComponent implements OnInit {
     }
   }
 
+  private syncSettingsMap(source: Record<string, string>): Record<string, string> {
+    const mapped = this.emptySettingsMap();
+    for (const field of this.settingFields) {
+      const raw = source[field.key] ?? '';
+      mapped[field.key] = field.kind === 'money' ? formatEditableDecimal(raw) : raw;
+    }
+    return mapped;
+  }
+
   private emptySettingsMap(): Record<string, string> {
     return {
       min_deposit: '',
       min_withdraw: '',
+      min_stake_ton: '',
+      human_matchmaking_wait_min_sec: '',
+      human_matchmaking_wait_max_sec: '',
       referral_pct: '',
       cashback_pct: '',
       auto_withdraw_limit: '',
       hot_wallet_max_balance: '',
+      bots_min_online_night: '',
+      bots_max_online_peak: '',
+      bots_shark_max_apex_wins: '',
+      bots_shark_max_net_profit: '',
+      free_daily_games_limit: '',
+      story_share_min_poker_win_ton: '',
     };
   }
 }

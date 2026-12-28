@@ -17,13 +17,17 @@ const combinedNetResultsCTE = `
 		FROM match_players mp
 		JOIN matches m ON m.id = mp.match_id
 		WHERE m.status = $1
+		  AND m.is_free_game = FALSE
+		  AND m.is_test_match = FALSE
 		  AND m.finished_at >= $2
 		  AND m.finished_at < $3
 		UNION ALL
 		SELECT php.user_id, (php.payout_amount - php.bet_amount) AS net_delta
 		FROM poker_hand_players php
 		JOIN poker_hands ph ON ph.id = php.hand_id
-		WHERE ph.finished_at >= $2
+		WHERE ph.is_free_hand = FALSE
+		  AND ph.is_test_hand = FALSE
+		  AND ph.finished_at >= $2
 		  AND ph.finished_at < $3
 	)
 `
@@ -111,7 +115,7 @@ func (s *Service) aggregateWeeklyNetResults(ctx context.Context, weekStart time.
 		SELECT combined.user_id, COALESCE(SUM(combined.net_delta), 0)::text
 		FROM combined
 		JOIN users u ON u.id = combined.user_id
-		WHERE u.is_bot = FALSE
+		WHERE u.is_bot = FALSE AND u.is_test = FALSE
 		GROUP BY combined.user_id
 	`, matchFinished, weekStart, weekEnd)
 	if err != nil {
@@ -146,7 +150,7 @@ func (s *Service) getUserNetResult(ctx context.Context, userID int64, weekStart 
 		SELECT COALESCE(SUM(combined.net_delta), 0)::text
 		FROM combined
 		JOIN users u ON u.id = combined.user_id
-		WHERE u.is_bot = FALSE AND combined.user_id = $4
+		WHERE u.is_bot = FALSE AND u.is_test = FALSE AND combined.user_id = $4
 	`, matchFinished, weekStart, weekEnd, userID).Scan(&netResultStr)
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("query user net result: %w", err)

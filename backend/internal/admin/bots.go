@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
+
+	"pvp-platform/backend/internal/db"
 )
 
 type BotLedgerRow struct {
@@ -43,27 +45,45 @@ type SharkBlockedUser struct {
 }
 
 type BotConfigPayload struct {
-	BotsEnabled               bool   `json:"bots_enabled"`
-	BotsTargetOnline          int    `json:"bots_target_online"`
-	BotsGivebackSharePct      string `json:"bots_giveback_share_pct"`
-	BotsMaxSingleGivebackPct  string `json:"bots_max_single_giveback_share_pct"`
-	BotsMaxGivebackPerUser24h int    `json:"bots_max_giveback_per_user_24h"`
-	BotsBootstrapMaxStake     string `json:"bots_bootstrap_max_stake"`
-	BotsMax1v1Stake           string `json:"bots_max_1v1_stake"`
-	BotsMaxPokerBB            string `json:"bots_max_poker_bb"`
-	BotsAmbientLiveMatches    int    `json:"bots_ambient_live_matches"`
+	BotsEnabled                bool   `json:"bots_enabled"`
+	BotsTargetOnline           int    `json:"bots_target_online"`
+	BotsMinOnlineNight         int    `json:"bots_min_online_night"`
+	BotsMaxOnlinePeak          int    `json:"bots_max_online_peak"`
+	BotsGivebackSharePct       string `json:"bots_giveback_share_pct"`
+	BotsMaxSingleGivebackPct   string `json:"bots_max_single_giveback_share_pct"`
+	BotsMaxGivebackPerUser24h  int    `json:"bots_max_giveback_per_user_24h"`
+	BotsBootstrapMaxStake      string `json:"bots_bootstrap_max_stake"`
+	BotsMax1v1Stake            string `json:"bots_max_1v1_stake"`
+	BotsMaxPokerBB             string `json:"bots_max_poker_bb"`
+	BotsAmbientLiveMatches     int    `json:"bots_ambient_live_matches"`
+	BotsSharkMaxApexWins       int    `json:"bots_shark_max_apex_wins"`
+	BotsSharkMaxNetProfit      string `json:"bots_shark_max_net_profit"`
+	MinStakeTON                string `json:"min_stake_ton"`
+	HumanMatchmakingWaitMinSec int    `json:"human_matchmaking_wait_min_sec"`
+	HumanMatchmakingWaitMaxSec int    `json:"human_matchmaking_wait_max_sec"`
+	FreeDailyGamesLimit        int    `json:"free_daily_games_limit"`
+	StoryShareMinPokerWinTON   string `json:"story_share_min_poker_win_ton"`
 }
 
 type BotConfigUpdateInput struct {
-	BotsEnabled               *bool            `json:"bots_enabled"`
-	BotsTargetOnline          *int             `json:"bots_target_online"`
-	BotsGivebackSharePct      *decimal.Decimal `json:"bots_giveback_share_pct"`
-	BotsMaxSingleGivebackPct  *decimal.Decimal `json:"bots_max_single_giveback_share_pct"`
-	BotsMaxGivebackPerUser24h *int             `json:"bots_max_giveback_per_user_24h"`
-	BotsBootstrapMaxStake     *decimal.Decimal `json:"bots_bootstrap_max_stake"`
-	BotsMax1v1Stake           *decimal.Decimal `json:"bots_max_1v1_stake"`
-	BotsMaxPokerBB            *decimal.Decimal `json:"bots_max_poker_bb"`
-	BotsAmbientLiveMatches    *int             `json:"bots_ambient_live_matches"`
+	BotsEnabled                *bool            `json:"bots_enabled"`
+	BotsTargetOnline           *int             `json:"bots_target_online"`
+	BotsMinOnlineNight         *int             `json:"bots_min_online_night"`
+	BotsMaxOnlinePeak          *int             `json:"bots_max_online_peak"`
+	BotsGivebackSharePct       *decimal.Decimal `json:"bots_giveback_share_pct"`
+	BotsMaxSingleGivebackPct   *decimal.Decimal `json:"bots_max_single_giveback_share_pct"`
+	BotsMaxGivebackPerUser24h  *int             `json:"bots_max_giveback_per_user_24h"`
+	BotsBootstrapMaxStake      *decimal.Decimal `json:"bots_bootstrap_max_stake"`
+	BotsMax1v1Stake            *decimal.Decimal `json:"bots_max_1v1_stake"`
+	BotsMaxPokerBB             *decimal.Decimal `json:"bots_max_poker_bb"`
+	BotsAmbientLiveMatches     *int             `json:"bots_ambient_live_matches"`
+	BotsSharkMaxApexWins       *int             `json:"bots_shark_max_apex_wins"`
+	BotsSharkMaxNetProfit      *decimal.Decimal `json:"bots_shark_max_net_profit"`
+	MinStakeTON                *decimal.Decimal `json:"min_stake_ton"`
+	HumanMatchmakingWaitMinSec *int             `json:"human_matchmaking_wait_min_sec"`
+	HumanMatchmakingWaitMaxSec *int             `json:"human_matchmaking_wait_max_sec"`
+	FreeDailyGamesLimit        *int             `json:"free_daily_games_limit"`
+	StoryShareMinPokerWinTON   *decimal.Decimal `json:"story_share_min_poker_win_ton"`
 }
 
 type BotStatsResponse struct {
@@ -124,21 +144,33 @@ type BotSyncResponse struct {
 
 func defaultBotConfigPayload() BotConfigPayload {
 	return BotConfigPayload{
-		BotsEnabled:               true,
-		BotsTargetOnline:          18,
-		BotsGivebackSharePct:      "80.00",
-		BotsMaxSingleGivebackPct:  "25.00",
-		BotsMaxGivebackPerUser24h: 2,
-		BotsBootstrapMaxStake:     "0.250000000",
-		BotsMax1v1Stake:           "5.000000000",
-		BotsMaxPokerBB:            "0.200000000",
-		BotsAmbientLiveMatches:    3,
+		BotsEnabled:                true,
+		BotsTargetOnline:           18,
+		BotsMinOnlineNight:         12,
+		BotsMaxOnlinePeak:          46,
+		BotsGivebackSharePct:       "80.00",
+		BotsMaxSingleGivebackPct:   "25.00",
+		BotsMaxGivebackPerUser24h:  2,
+		BotsBootstrapMaxStake:      "0.250000000",
+		BotsMax1v1Stake:            "5.000000000",
+		BotsMaxPokerBB:             "0.200000000",
+		BotsAmbientLiveMatches:     3,
+		BotsSharkMaxApexWins:       2,
+		BotsSharkMaxNetProfit:      "1.000000000",
+		MinStakeTON:                "0.100000000",
+		HumanMatchmakingWaitMinSec: 8,
+		HumanMatchmakingWaitMaxSec: 18,
+		FreeDailyGamesLimit:        3,
+		StoryShareMinPokerWinTON:   "0.500000000",
 	}
 }
 
 func (s *Service) loadBotConfig(ctx context.Context) (BotConfigPayload, error) {
 	cfg := defaultBotConfigPayload()
-	rows, err := s.pool.Query(ctx, `SELECT key, value FROM system_settings WHERE key LIKE 'bots_%'`)
+	rows, err := s.pool.Query(ctx, `
+		SELECT key, value FROM system_settings
+		WHERE key LIKE 'bots_%' OR key IN ('min_stake_ton', 'human_matchmaking_wait_min_sec', 'human_matchmaking_wait_max_sec', 'free_daily_games_limit', 'story_share_min_poker_win_ton')
+	`)
 	if err != nil {
 		return cfg, fmt.Errorf("load bot settings: %w", err)
 	}
@@ -156,6 +188,14 @@ func (s *Service) loadBotConfig(ctx context.Context) (BotConfigPayload, error) {
 		case "bots_target_online":
 			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
 				cfg.BotsTargetOnline = v
+			}
+		case "bots_min_online_night":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
+				cfg.BotsMinOnlineNight = v
+			}
+		case "bots_max_online_peak":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
+				cfg.BotsMaxOnlinePeak = v
 			}
 		case "bots_giveback_share_pct":
 			if d, err := decimal.NewFromString(trimmed); err == nil {
@@ -184,6 +224,34 @@ func (s *Service) loadBotConfig(ctx context.Context) (BotConfigPayload, error) {
 		case "bots_ambient_live_matches":
 			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
 				cfg.BotsAmbientLiveMatches = v
+			}
+		case "bots_shark_max_apex_wins":
+			if v, err := strconv.Atoi(trimmed); err == nil && v > 0 {
+				cfg.BotsSharkMaxApexWins = v
+			}
+		case "bots_shark_max_net_profit":
+			if formatted, err := parseAndFormatMoney(trimmed); err == nil {
+				cfg.BotsSharkMaxNetProfit = formatted
+			}
+		case "min_stake_ton":
+			if formatted, err := parseAndFormatMoney(trimmed); err == nil {
+				cfg.MinStakeTON = formatted
+			}
+		case "human_matchmaking_wait_min_sec":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
+				cfg.HumanMatchmakingWaitMinSec = v
+			}
+		case "human_matchmaking_wait_max_sec":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
+				cfg.HumanMatchmakingWaitMaxSec = v
+			}
+		case "free_daily_games_limit":
+			if v, err := strconv.Atoi(trimmed); err == nil && v >= 0 {
+				cfg.FreeDailyGamesLimit = v
+			}
+		case "story_share_min_poker_win_ton":
+			if formatted, err := parseAndFormatMoney(trimmed); err == nil {
+				cfg.StoryShareMinPokerWinTON = formatted
 			}
 		}
 	}
@@ -240,7 +308,7 @@ func (s *Service) GetBotStats(ctx context.Context) (BotStatsResponse, error) {
 		SELECT
 			COALESCE((SELECT COUNT(*) FROM users WHERE is_bot = TRUE), 0),
 			COALESCE((SELECT COUNT(*) FROM poker_table_seats pts JOIN users u ON u.id = pts.user_id WHERE u.is_bot = TRUE), 0),
-			COALESCE((SELECT COUNT(*) FROM matches m WHERE m.status = 'active' AND m.is_bot_only = FALSE
+			COALESCE((SELECT COUNT(*) FROM matches m WHERE m.status = 'active' AND m.is_bot_only = FALSE AND m.is_test_match = FALSE
 				AND EXISTS (SELECT 1 FROM match_players mp JOIN users u ON u.id = mp.user_id WHERE mp.match_id = m.id AND u.is_bot = TRUE)), 0),
 			COALESCE((SELECT COUNT(*) FROM matches WHERE status = 'active' AND is_bot_only = TRUE), 0),
 			COALESCE((SELECT COUNT(DISTINCT u.id) FROM users u WHERE u.is_bot = TRUE AND (
@@ -307,6 +375,7 @@ func (s *Service) GetBotStats(ctx context.Context) (BotStatsResponse, error) {
 		FROM bot_house_ledger l
 		JOIN users h ON h.id = l.human_user_id
 		JOIN users b ON b.id = l.bot_user_id
+		WHERE h.is_bot = FALSE AND h.is_test = FALSE
 		ORDER BY l.created_at DESC, l.id DESC
 		LIMIT 50
 	`)
@@ -347,6 +416,7 @@ func (s *Service) GetBotStats(ctx context.Context) (BotStatsResponse, error) {
 		FROM human_bot_profile hp
 		JOIN users u ON u.id = hp.user_id
 		WHERE hp.shark_blocked_until IS NOT NULL AND hp.shark_blocked_until > NOW()
+		  AND u.is_bot = FALSE AND u.is_test = FALSE
 		ORDER BY hp.shark_blocked_until DESC
 	`)
 	if err != nil {
@@ -379,7 +449,7 @@ func (s *Service) GetBotStats(ctx context.Context) (BotStatsResponse, error) {
 }
 
 func (s *Service) UpdateBotConfig(ctx context.Context, input BotConfigUpdateInput) (BotConfigPayload, error) {
-	updates := make(map[string]string, 9)
+	updates := make(map[string]string, 16)
 
 	if input.BotsEnabled != nil {
 		if *input.BotsEnabled {
@@ -393,6 +463,18 @@ func (s *Service) UpdateBotConfig(ctx context.Context, input BotConfigUpdateInpu
 			return BotConfigPayload{}, ErrInvalidSetting
 		}
 		updates["bots_target_online"] = strconv.Itoa(*input.BotsTargetOnline)
+	}
+	if input.BotsMinOnlineNight != nil {
+		if *input.BotsMinOnlineNight < 0 || *input.BotsMinOnlineNight > 100 {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["bots_min_online_night"] = strconv.Itoa(*input.BotsMinOnlineNight)
+	}
+	if input.BotsMaxOnlinePeak != nil {
+		if *input.BotsMaxOnlinePeak < 0 || *input.BotsMaxOnlinePeak > 100 {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["bots_max_online_peak"] = strconv.Itoa(*input.BotsMaxOnlinePeak)
 	}
 	if input.BotsGivebackSharePct != nil {
 		minPct := decimal.RequireFromString("50.0")
@@ -439,6 +521,51 @@ func (s *Service) UpdateBotConfig(ctx context.Context, input BotConfigUpdateInpu
 			return BotConfigPayload{}, ErrInvalidSetting
 		}
 		updates["bots_ambient_live_matches"] = strconv.Itoa(*input.BotsAmbientLiveMatches)
+	}
+	if input.BotsSharkMaxApexWins != nil {
+		if *input.BotsSharkMaxApexWins < 1 || *input.BotsSharkMaxApexWins > 100 {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["bots_shark_max_apex_wins"] = strconv.Itoa(*input.BotsSharkMaxApexWins)
+	}
+	if input.BotsSharkMaxNetProfit != nil {
+		if !isNonNegativeMoney(*input.BotsSharkMaxNetProfit) {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["bots_shark_max_net_profit"] = input.BotsSharkMaxNetProfit.StringFixed(moneyScale)
+	}
+	if input.MinStakeTON != nil {
+		if !isNonNegativeMoney(*input.MinStakeTON) {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		if input.MinStakeTON.LessThan(db.HardMinStakeTON) {
+			return BotConfigPayload{}, ErrMinStake
+		}
+		updates["min_stake_ton"] = input.MinStakeTON.StringFixed(moneyScale)
+	}
+	if input.HumanMatchmakingWaitMinSec != nil {
+		if *input.HumanMatchmakingWaitMinSec < 0 || *input.HumanMatchmakingWaitMinSec > 300 {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["human_matchmaking_wait_min_sec"] = strconv.Itoa(*input.HumanMatchmakingWaitMinSec)
+	}
+	if input.HumanMatchmakingWaitMaxSec != nil {
+		if *input.HumanMatchmakingWaitMaxSec < 0 || *input.HumanMatchmakingWaitMaxSec > 300 {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["human_matchmaking_wait_max_sec"] = strconv.Itoa(*input.HumanMatchmakingWaitMaxSec)
+	}
+	if input.FreeDailyGamesLimit != nil {
+		if *input.FreeDailyGamesLimit < 0 || *input.FreeDailyGamesLimit > 1000 {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["free_daily_games_limit"] = strconv.Itoa(*input.FreeDailyGamesLimit)
+	}
+	if input.StoryShareMinPokerWinTON != nil {
+		if !isNonNegativeMoney(*input.StoryShareMinPokerWinTON) {
+			return BotConfigPayload{}, ErrInvalidSetting
+		}
+		updates["story_share_min_poker_win_ton"] = input.StoryShareMinPokerWinTON.StringFixed(moneyScale)
 	}
 
 	if len(updates) == 0 {
@@ -553,11 +680,13 @@ func (s *Service) ListBots(ctx context.Context, rawQuery string, limit int, offs
 			), 0) AS matches_today,
 			COALESCE((
 				SELECT COUNT(*) FROM bot_house_ledger l
-				WHERE l.bot_user_id = u.id AND l.house_net_delta > 0
+				JOIN users h ON h.id = l.human_user_id
+				WHERE l.bot_user_id = u.id AND h.is_bot = FALSE AND h.is_test = FALSE AND l.house_net_delta > 0
 			), 0) AS wins_vs_humans,
 			COALESCE((
 				SELECT COUNT(*) FROM bot_house_ledger l
-				WHERE l.bot_user_id = u.id AND l.house_net_delta < 0
+				JOIN users h ON h.id = l.human_user_id
+				WHERE l.bot_user_id = u.id AND h.is_bot = FALSE AND h.is_test = FALSE AND l.house_net_delta < 0
 			), 0) AS losses_vs_humans
 		FROM users u
 		LEFT JOIN bot_profiles bp ON bp.user_id = u.id

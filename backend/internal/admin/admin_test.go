@@ -134,6 +134,14 @@ func TestValidateSettingValue(t *testing.T) {
 		t.Fatalf("expected 2.50, got (%q, %v)", pct, err)
 	}
 
+	got, err = validateSettingValue("min_stake_ton", "0.1")
+	if err != nil || got != "0.100000000" {
+		t.Fatalf("expected 0.100000000, got (%q, %v)", got, err)
+	}
+	if _, err := validateSettingValue("min_stake_ton", "0.05"); !errors.Is(err, ErrMinStake) {
+		t.Fatalf("expected ErrMinStake for min_stake_ton=0.05, got %v", err)
+	}
+
 	invalidCases := [][2]string{
 		{"unknown_key", "1.0"},
 		{"min_deposit", "-1"},
@@ -215,7 +223,15 @@ func TestBuildCreatePokerTableParams(t *testing.T) {
 	tooLongName := strings.Repeat("a", maxPokerNameRunes+1)
 	overBuy := decimal.RequireFromString("1.00")
 	tinyBuy := decimal.RequireFromString("0.05")
+	belowBBBuy := decimal.RequireFromString("0.15")
+	medBB := decimal.RequireFromString("0.20")
 	bigSB := decimal.RequireFromString("0.50")
+
+	if _, err := buildCreatePokerTableParams(CreatePokerTableInput{
+		Name: "BelowMinStake", MaxSeats: 5, SmallBlind: &sb, BigBlind: &bb, MinBuyIn: &tinyBuy, MaxBuyIn: &maxBuy,
+	}); !errors.Is(err, ErrMinStake) {
+		t.Fatalf("expected ErrMinStake for buy-in 0.05, got %v", err)
+	}
 
 	invalid := []CreatePokerTableInput{
 		{Name: "   ", MaxSeats: 5, SmallBlind: &sb, BigBlind: &bb, MinBuyIn: &minBuy, MaxBuyIn: &maxBuy},
@@ -224,7 +240,7 @@ func TestBuildCreatePokerTableParams(t *testing.T) {
 		{Name: "MissingBB", MaxSeats: 5, SmallBlind: &sb, MinBuyIn: &minBuy, MaxBuyIn: &maxBuy},
 		{Name: "BadScale", MaxSeats: 5, SmallBlind: &badScale, BigBlind: &bb, MinBuyIn: &minBuy, MaxBuyIn: &maxBuy},
 		{Name: "SBBigger", MaxSeats: 5, SmallBlind: &bigSB, BigBlind: &bb, MinBuyIn: &minBuy, MaxBuyIn: &maxBuy},
-		{Name: "MinBelowBB", MaxSeats: 5, SmallBlind: &sb, BigBlind: &bb, MinBuyIn: &tinyBuy, MaxBuyIn: &maxBuy},
+		{Name: "MinBelowBB", MaxSeats: 5, SmallBlind: &sb, BigBlind: &medBB, MinBuyIn: &belowBBBuy, MaxBuyIn: &maxBuy},
 		{Name: "MaxBelowMin", MaxSeats: 5, SmallBlind: &sb, BigBlind: &bb, MinBuyIn: &minBuy, MaxBuyIn: &overBuy},
 		{Name: "BadPct", MaxSeats: 5, SmallBlind: &sb, BigBlind: &bb, MinBuyIn: &minBuy, MaxBuyIn: &maxBuy, RakePct: &badPct},
 		{Name: "BadTurn", MaxSeats: 5, SmallBlind: &sb, BigBlind: &bb, MinBuyIn: &minBuy, MaxBuyIn: &maxBuy, TurnSeconds: &badTurn},
@@ -303,6 +319,8 @@ func TestAllAdminRoutesRequireAdminAuth(t *testing.T) {
 		{http.MethodPost, "/api/admin/tournaments/1/cancel"},
 		{http.MethodGet, "/api/admin/users"},
 		{http.MethodPatch, "/api/admin/users/1/block"},
+		{http.MethodPatch, "/api/admin/users/1/test-flag"},
+		{http.MethodPost, "/api/admin/system/reset-data"},
 		{http.MethodGet, "/api/admin/withdrawals"},
 		{http.MethodPost, "/api/admin/withdrawals/1/approve"},
 		{http.MethodPost, "/api/admin/withdrawals/1/reject"},
@@ -331,6 +349,8 @@ func TestHandleErrorMappings(t *testing.T) {
 		want int
 	}{
 		{ErrInvalidPokerTable, http.StatusBadRequest},
+		{ErrMinStake, http.StatusBadRequest},
+		{ErrInvalidResetConfirmation, http.StatusBadRequest},
 		{ErrInvalidRejectReason, http.StatusBadRequest},
 		{ErrInvalidUserType, http.StatusBadRequest},
 		{ErrPokerTableNotFound, http.StatusNotFound},
@@ -356,6 +376,51 @@ type stubBotSyncer struct {
 
 func (s *stubBotSyncer) SyncBots(_ context.Context) (int, error) {
 	return s.synced, s.err
+}
+
+type stubResetController struct {
+	mu      sync.Mutex
+	pauses  int
+	resumes int
+}
+
+func (r *stubResetController) PauseAndClearRuntime() {
+	r.mu.Lock()
+	r.pauses++
+	r.mu.Unlock()
+}
+
+func (r *stubResetController) ResumeAfterReset() {
+	r.mu.Lock()
+	r.resumes++
+	r.mu.Unlock()
+}
+
+func TestResetEndpointRejectsInvalidConfirmation(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := NewService(nil, nil, nil)
+	ctrl := &stubResetController{}
+	svc.SetResetController(ctrl)
+	h := NewHandler(svc, logger)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux, func(next http.Handler) http.Handler { return next })
+
+	for _, body := range []string{
+		`{}`,
+		`{"confirm":"","reset_real_balances":false}`,
+		`{"confirm":"reset_club","reset_real_balances":false}`,
+		`{"confirm":"RESET_CLUB ","reset_real_balances":true}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/system/reset-data", bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for body %s, got %d body=%s", body, rec.Code, rec.Body.String())
+		}
+	}
+	if ctrl.pauses != 0 || ctrl.resumes != 0 {
+		t.Fatalf("runtime reset controller must not run on invalid confirmation")
+	}
 }
 
 func TestBotEndpointsEmptyAndUnit(t *testing.T) {

@@ -193,3 +193,16 @@
 .slot-play-link, .slot-live-tag { display: block; padding: 4px 8px; text-align: center; font-weight: 800; color: var(--accent-emerald); }
 .slot-play-link { background: var(--accent-emerald-bg); font-size: 10px; text-decoration: none; }
 .slot-live-tag { background: rgba(0, 231, 1, 0.08); font-size: 9px; text-transform: uppercase; }
+.text-emerald { color: var(--accent-emerald); }
+.ticket-strip {
+  padding: 12px 13px;
+  background: radial-gradient(circle at 90% 50%, rgba(245, 183, 0, 0.18) 0%, transparent 60%), #1A2C38;
+  box-shadow: var(--shadow-surface), inset 0 0 0 1px rgba(245, 183, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ticket-strip-copy { display: flex; flex-direction: column; gap: 2px; }
+.ticket-strip-title { font-size: 14px; font-weight: 900; color: #FFFFFF; }
+.ticket-strip-sub { font-size: 11.5px; color: #B1BAD3; }
+.ticket-strip-btn { width: 100%; }

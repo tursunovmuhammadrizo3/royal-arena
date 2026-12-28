@@ -7,6 +7,7 @@ import {
   AdminUserRow,
   ApiService,
   BlockUserResponse,
+  SetUserTestFlagResponse,
   ToastService,
   TonPipe,
   UsersPage,
@@ -89,6 +90,7 @@ import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.compo
                 <th>Band (TON)</th>
                 <th>Wager (TON)</th>
                 <th>Sana</th>
+                <th>Sinov</th>
                 <th>Holat</th>
                 <th class="is-right">Amal</th>
               </tr>
@@ -103,7 +105,12 @@ import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.compo
                   <tr>
                     <td class="admin-mono text-xs text-[var(--text-muted)]">#{{ user.id }}</td>
                     <td>
-                      <p class="font-semibold text-[var(--text-primary)]">{{ user.username || 'Nomsiz' }}</p>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <p class="font-semibold text-[var(--text-primary)]">{{ user.username || 'Nomsiz' }}</p>
+                        @if (user.is_test) {
+                          <span class="pill pill-gold">SINOV</span>
+                        }
+                      </div>
                       <p class="text-[11px] text-[var(--text-muted)]">
                         @if (user.email) {
                           {{ user.email }}
@@ -138,6 +145,21 @@ import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.compo
                       {{ user.created_at | date: 'dd.MM.yyyy' }}
                     </td>
                     <td>
+                      <button
+                        type="button"
+                        class="admin-switch"
+                        [class.is-on]="user.is_test"
+                        [disabled]="testBusyId() === user.id || busyId() === user.id"
+                        [attr.aria-pressed]="user.is_test"
+                        (click)="toggleTestFlag(user)"
+                      >
+                        <span class="admin-switch-track">
+                          <span class="admin-switch-thumb"></span>
+                        </span>
+                        <span>{{ user.is_test ? 'Sinov' : 'Oddiy' }}</span>
+                      </button>
+                    </td>
+                    <td>
                       <span class="pill" [class]="user.is_blocked ? 'pill-danger' : 'pill-emerald'">
                         {{ user.is_blocked ? 'Bloklangan' : 'Faol' }}
                       </span>
@@ -170,7 +192,7 @@ import { AdminSkeletonRowComponent } from '../../shared/admin-skeleton-row.compo
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="9" class="admin-empty">
+                    <td colspan="10" class="admin-empty">
                       Foydalanuvchilar topilmadi.
                     </td>
                   </tr>
@@ -382,7 +404,7 @@ export class UsersComponent implements OnInit {
   protected readonly Math = Math;
 
   readonly skeletonRows = [1, 2, 3, 4, 5];
-  readonly skeletonWidths = ['40px', '148px', '84px', '76px', '72px', '72px', '86px', '76px', '96px'];
+  readonly skeletonWidths = ['40px', '148px', '84px', '76px', '72px', '72px', '86px', '82px', '76px', '96px'];
 
   readonly limit = 20;
   readonly users = signal<AdminUserRow[]>([]);
@@ -390,6 +412,7 @@ export class UsersComponent implements OnInit {
   readonly offset = signal<number>(0);
   readonly loading = signal<boolean>(false);
   readonly busyId = signal<number | null>(null);
+  readonly testBusyId = signal<number | null>(null);
   readonly confirmUser = signal<AdminUserRow | null>(null);
   readonly balanceUser = signal<AdminUserRow | null>(null);
   readonly balanceBusy = signal<boolean>(false);
@@ -470,6 +493,33 @@ export class UsersComponent implements OnInit {
   openBlockModal(user: AdminUserRow): void {
     this.modalError.set('');
     this.confirmUser.set(user);
+  }
+
+  async toggleTestFlag(user: AdminUserRow): Promise<void> {
+    if (this.testBusyId() !== null) {
+      return;
+    }
+    this.error.set('');
+    this.testBusyId.set(user.id);
+    try {
+      const updated = await firstValueFrom(
+        this.api.patch<SetUserTestFlagResponse>(`/api/admin/users/${user.id}/test-flag`, {
+          is_test: !user.is_test,
+        }),
+      );
+      this.users.update((list) =>
+        list.map((item) => (item.id === updated.id ? { ...item, is_test: updated.is_test } : item)),
+      );
+      this.toast.success(
+        updated.is_test
+          ? `Foydalanuvchi #${updated.id} sinov akkaunti sifatida belgilandi.`
+          : `Foydalanuvchi #${updated.id} oddiy akkauntga qaytarildi.`,
+      );
+    } catch (err) {
+      this.error.set(extractErrorMessage(err, 'Sinov holatini o‘zgartirib bo‘lmadi.'));
+    } finally {
+      this.testBusyId.set(null);
+    }
   }
 
   openBalanceModal(user: AdminUserRow): void {

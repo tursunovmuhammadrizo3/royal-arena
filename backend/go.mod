@@ -11,6 +11,7 @@ require (
 	github.com/shopspring/decimal v1.6.0
 	github.com/xssnick/tonutils-go v1.20.0
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 )
 
 require (

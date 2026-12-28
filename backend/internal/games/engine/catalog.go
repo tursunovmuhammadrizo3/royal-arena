@@ -55,6 +55,7 @@ type LiveMatchItem struct {
 	BlackTimeMs         int64             `json:"black_time_ms"`
 	TurnStartedAtUnixMs int64             `json:"turn_started_at_unix_ms"`
 	SpectatorCount      int               `json:"spectator_count"`
+	IsFreeGame          bool              `json:"is_free_game,omitempty"`
 	StartedAt           time.Time         `json:"started_at"`
 }
 
@@ -66,6 +67,7 @@ type GameHistoryItem struct {
 	WinnerID       *int64            `json:"winner_id,omitempty"`
 	WinnerUsername string            `json:"winner_username"`
 	IsDraw         bool              `json:"is_draw"`
+	IsFreeGame     bool              `json:"is_free_game,omitempty"`
 	StakeAmount    string            `json:"stake_amount"`
 	PotAmount      string            `json:"pot_amount"`
 	PayoutAmount   string            `json:"payout_amount"`
@@ -118,7 +120,7 @@ func (m *MatchManager) ListHistoryByGame(ctx context.Context, rawGameCode string
 func (m *MatchManager) listLiveDuelMatches(ctx context.Context, gameCode string) ([]LiveMatchItem, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT m.id, g.code, g.commission_pct::text, m.stake_amount::text,
-		       m.time_control_sec, m.white_time_ms, m.black_time_ms, m.created_at
+		       m.time_control_sec, m.white_time_ms, m.black_time_ms, m.is_free_game, m.created_at
 		FROM matches m
 		JOIN games g ON g.id = m.game_id
 		WHERE g.code = $1 AND m.status = $2
@@ -145,6 +147,7 @@ func (m *MatchManager) listLiveDuelMatches(ctx context.Context, gameCode string)
 			&item.TimeControlSec,
 			&item.WhiteTimeMs,
 			&item.BlackTimeMs,
+			&item.IsFreeGame,
 			&item.StartedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan live match: %w", err)
@@ -201,6 +204,7 @@ func (m *MatchManager) listLivePokerTables(ctx context.Context) ([]LiveMatchItem
 		SELECT pt.id, pt.name, pt.max_seats,
 		       pt.small_blind::text, pt.big_blind::text,
 		       pt.min_buy_in::text, pt.max_buy_in::text,
+		       pt.is_free_game,
 		       COUNT(pts.user_id) AS occupied_seats,
 		       COUNT(pts.user_id) FILTER (WHERE pts.is_sitting_out = FALSE AND pts.stack > 0) AS active_players,
 		       MIN(pts.joined_at) AS started_at
@@ -235,6 +239,7 @@ func (m *MatchManager) listLivePokerTables(ctx context.Context) ([]LiveMatchItem
 			&bbStr,
 			&minStr,
 			&maxStr,
+			&item.IsFreeGame,
 			&item.OccupiedSeats,
 			&item.ActivePlayers,
 			&item.StartedAt,
@@ -324,7 +329,7 @@ func (m *MatchManager) listLivePokerTables(ctx context.Context) ([]LiveMatchItem
 func (m *MatchManager) listDuelHistoryByGame(ctx context.Context, gameCode string, userID int64, scope string, limit int) ([]GameHistoryItem, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT m.id, g.code, m.stake_amount::text, m.commission_amount::text,
-		       m.winner_id, COALESCE(wu.username, ''), m.is_draw,
+		       m.winner_id, COALESCE(wu.username, ''), m.is_draw, m.is_free_game,
 		       COALESCE(m.rng_seed_hash, ''), m.finished_at
 		FROM matches m
 		JOIN games g ON g.id = m.game_id
@@ -360,6 +365,7 @@ func (m *MatchManager) listDuelHistoryByGame(ctx context.Context, gameCode strin
 			&item.WinnerID,
 			&item.WinnerUsername,
 			&item.IsDraw,
+			&item.IsFreeGame,
 			&item.RNGSeedHash,
 			&item.FinishedAt,
 		); err != nil {
@@ -409,7 +415,7 @@ func (m *MatchManager) listDuelHistoryByGame(ctx context.Context, gameCode strin
 func (m *MatchManager) listPokerHistoryByGame(ctx context.Context, userID int64, scope string, limit int) ([]GameHistoryItem, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT ph.id, ph.table_id, pt.big_blind::text, ph.pot_total::text, ph.rake_amount::text,
-		       COALESCE(ph.rng_seed_hash, ''), ph.finished_at
+		       ph.is_free_hand, COALESCE(ph.rng_seed_hash, ''), ph.finished_at
 		FROM poker_hands ph
 		JOIN poker_tables pt ON pt.id = ph.table_id
 		WHERE ($1 = 'all' OR EXISTS (
@@ -439,6 +445,7 @@ func (m *MatchManager) listPokerHistoryByGame(ctx context.Context, userID int64,
 			&bbStr,
 			&potStr,
 			&rakeStr,
+			&item.IsFreeGame,
 			&item.RNGSeedHash,
 			&item.FinishedAt,
 		); err != nil {

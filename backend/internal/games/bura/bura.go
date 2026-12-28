@@ -66,8 +66,9 @@ type serializedState struct {
 	Deck         []string        `json:"deck"`
 	Hands        map[int64][]string `json:"hands"`
 	Points       map[int64]int   `json:"points"`
-	AttackCards  []string        `json:"attack_cards"`
-	TricksPlayed int             `json:"tricks_played"`
+	AttackCards  []string           `json:"attack_cards"`
+	PlayedCards  []string           `json:"played_cards,omitempty"`
+	TricksPlayed int                `json:"tricks_played"`
 	Finished     bool            `json:"finished"`
 	WinnerID     int64           `json:"winner_id,omitempty"`
 	IsDraw       bool            `json:"is_draw,omitempty"`
@@ -82,6 +83,7 @@ type PlayerView struct {
 	OpponentCardCount int      `json:"opponent_card_count"`
 	DeckCount         int      `json:"deck_count"`
 	AttackCards       []string `json:"attack_cards"`
+	PlayedCards       []string `json:"played_cards,omitempty"`
 	OwnPoints         int      `json:"own_points"`
 	TricksPlayed      int      `json:"tricks_played"`
 	CanDeclareBura    bool     `json:"can_declare_bura"`
@@ -100,6 +102,7 @@ type Game struct {
 	hands        map[int64][]card
 	points       map[int64]int
 	attackCards  []card
+	playedCards  []card
 	tricksPlayed int
 	finished     bool
 	winnerID     int64
@@ -137,6 +140,7 @@ func (g *Game) Init(playerIDs []int64) error {
 		playerIDs[1]: 0,
 	}
 	g.attackCards = nil
+	g.playedCards = nil
 	g.tricksPlayed = 0
 	g.finished = false
 	g.winnerID = 0
@@ -242,6 +246,8 @@ func (g *Game) applyDefend(playerID int64, rawCards []string, take bool) (engine
 		trickWinner = playerID
 	}
 	g.points[trickWinner] += trickPoints
+	g.playedCards = append(g.playedCards, g.attackCards...)
+	g.playedCards = append(g.playedCards, defense...)
 	g.attackCards = nil
 	g.tricksPlayed++
 
@@ -342,6 +348,7 @@ func (g *Game) StateForPlayer(playerID int64) any {
 		OpponentCardCount: opponentCount,
 		DeckCount:         len(g.deck),
 		AttackCards:       cardsToCodes(g.attackCards),
+		PlayedCards:       cardsToCodes(g.playedCards),
 		OwnPoints:         ownPoints,
 		TricksPlayed:      g.tricksPlayed,
 		CanDeclareBura:    canBura,
@@ -371,6 +378,7 @@ func (g *Game) Serialize() (json.RawMessage, error) {
 		Hands:        hands,
 		Points:       points,
 		AttackCards:  cardsToCodes(g.attackCards),
+		PlayedCards:  cardsToCodes(g.playedCards),
 		TricksPlayed: g.tricksPlayed,
 		Finished:     g.finished,
 		WinnerID:     g.winnerID,

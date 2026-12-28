@@ -1,20 +1,29 @@
 import { Component, computed, inject, input, output } from '@angular/core';
-import { BottomSheetComponent, ToastService, TonPipe, TranslatePipe, TranslateService, WsFinishedMessage } from '@shared';
 import {
-  calcDuelPayout,
-  compareTon,
-  formatNanoTon,
-  formatTon,
-  parseNanoTon,
-} from '../../../../core/money';
-import { GAME_COMMISSIONS_BPS } from '../../../../core/session.service';
+  BottomSheetComponent,
+  ToastService,
+  TonPipe,
+  TranslatePipe,
+  TranslateService,
+  WsFinishedMessage,
+} from '@shared';
+import { calcDuelPayout, formatTon, parseNanoTon } from '../../../../core/money';
+import { GAME_COMMISSIONS_BPS, SessionService } from '../../../../core/session.service';
 import { copyTextToClipboard, shortHash } from '../../../../core/social.utils';
 import { TelegramService } from '../../../../core/telegram.service';
+import { StoryShareCardComponent } from '../../../../shared/story-share-card.component';
+
+const RU_GAME_QUERY: Record<string, string> = {
+  chess: 'шахматы',
+  checkers: 'шашки',
+  bura: 'бура',
+  poker: 'покер',
+};
 
 @Component({
   selector: 'app-rematch-sheet',
   standalone: true,
-  imports: [BottomSheetComponent, TonPipe, TranslatePipe],
+  imports: [BottomSheetComponent, StoryShareCardComponent, TonPipe, TranslatePipe],
   templateUrl: './rematch-sheet.component.html',
   styleUrl: './rematch-sheet.component.scss',
 })
@@ -22,18 +31,21 @@ export class RematchSheetComponent {
   private readonly toast = inject(ToastService);
   private readonly telegram = inject(TelegramService);
   private readonly i18n = inject(TranslateService);
+  private readonly session = inject(SessionService);
 
   readonly open = input<boolean>(false);
   readonly finished = input.required<WsFinishedMessage>();
   readonly myUserId = input.required<number>();
   readonly stakeRaw = input<string>('0');
+  readonly isFreeGame = input<boolean>(false);
   readonly walletBalanceRaw = input<string>('0');
-  readonly secondsLeft = input<number>(10);
+  readonly secondsLeft = input<number>(15);
   readonly submitting = input<boolean>(false);
+  readonly rematchOffered = input<boolean>(false);
+  readonly incomingOfferFrom = input<string>('');
 
   readonly closed = output<void>();
   readonly rematchClick = output<void>();
-  readonly doubleClick = output<void>();
   readonly lobbyClick = output<void>();
 
   readonly outcome = computed<'win' | 'loss' | 'draw'>(() => {
@@ -44,75 +56,81 @@ export class RematchSheetComponent {
     return fin.result.winner_id === this.myUserId() ? 'win' : 'loss';
   });
 
+  readonly effectiveIsFree = computed(
+    () => this.isFreeGame() || Boolean(this.finished().is_free_game),
+  );
+
   readonly commissionBps = computed(() => GAME_COMMISSIONS_BPS[this.finished().game_code] ?? 600n);
 
-  readonly payoutPreview = computed(() => calcDuelPayout(this.stakeRaw(), this.commissionBps()));
-
-  readonly doubleStakeRaw = computed(() => {
-    const nano = parseNanoTon(this.stakeRaw());
-    if (nano === null || nano <= 0n) {
-      return '0';
-    }
-    return formatNanoTon(nano * 2n);
-  });
-
-  readonly doubleStakeDisplay = computed(() => formatTon(this.doubleStakeRaw()));
-
-  readonly insufficientRematch = computed(() => {
-    const nano = parseNanoTon(this.stakeRaw());
-    if (nano === null || nano <= 0n) {
-      return true;
-    }
-    return compareTon(this.stakeRaw(), this.walletBalanceRaw()) > 0;
-  });
-
-  readonly insufficientDouble = computed(() => {
-    const nano = parseNanoTon(this.doubleStakeRaw());
-    if (nano === null || nano <= 0n) {
-      return true;
-    }
-    return compareTon(this.doubleStakeRaw(), this.walletBalanceRaw()) > 0;
-  });
+  readonly payoutPreview = computed(() =>
+    this.effectiveIsFree() ? null : calcDuelPayout(this.stakeRaw(), this.commissionBps()),
+  );
 
   readonly payoutFormatted = computed(() => formatTon(this.finished().payout));
 
+  readonly hasShareCard = computed(
+    () => this.outcome() === 'win' && Boolean(this.finished().share_card_url?.trim()),
+  );
+
+  readonly gameTitleRu = computed(() => {
+    const code = this.finished().game_code;
+    return RU_GAME_QUERY[code] ?? code;
+  });
+
+  readonly insufficientRematch = computed(() => {
+    if (this.effectiveIsFree()) {
+      return false;
+    }
+    const nano = parseNanoTon(this.stakeRaw());
+    if (nano === null || nano <= 0n) {
+      return false;
+    }
+    const bal = parseNanoTon(this.walletBalanceRaw());
+    return bal !== null && nano > bal;
+  });
+
   readonly heading = computed(() => {
-    this.i18n.lang();
     switch (this.outcome()) {
       case 'win':
-        return this.i18n.t('match.win_title');
+        return 'Победа!';
       case 'draw':
-        return this.i18n.t('match.draw_title');
+        return 'Ничья';
       default:
-        return this.i18n.t('match.loss_title');
+        return 'Поражение';
     }
   });
 
   readonly heroTitle = computed(() => {
-    this.i18n.lang();
-    switch (this.outcome()) {
-      case 'win':
-        return `${this.i18n.t('match.win_title')} +${this.payoutFormatted()} TON`;
-      case 'draw':
-        return this.i18n.t('match.draw_title');
-      default:
-        return this.i18n.t('match.loss_title');
+    if (this.outcome() === 'win') {
+      return this.effectiveIsFree()
+        ? 'ПОБЕДА · 0 TON'
+        : `Победа! +${this.payoutFormatted()} TON`;
     }
+    if (this.outcome() === 'draw') {
+      return 'Ничья';
+    }
+    return 'Поражение';
   });
 
   readonly heroSubtitle = computed(() => {
-    this.i18n.lang();
     switch (this.outcome()) {
       case 'win':
-        return this.i18n.t('match.win_sub');
+        return this.effectiveIsFree()
+          ? 'Рейтинг ELO обновлён'
+          : 'Выигрыш зачислен на баланс';
       case 'draw':
-        return this.i18n.t('match.draw_sub');
+        return this.effectiveIsFree()
+          ? 'Рейтинг ELO обновлён'
+          : 'Ваша ставка полностью возвращена';
       default:
-        return this.i18n.t('match.loss_sub');
+        return 'Попробуйте реванш или позовите друга';
     }
   });
 
   readonly netDisplay = computed(() => {
+    if (this.effectiveIsFree()) {
+      return '0 TON';
+    }
     if (this.outcome() === 'win') {
       return `+${this.payoutFormatted()} TON`;
     }
@@ -123,37 +141,50 @@ export class RematchSheetComponent {
   });
 
   readonly reasonText = computed(() => {
-    this.i18n.lang();
     switch (this.finished().reason) {
       case 'turn_timeout':
-        return this.i18n.t('match.reason_timeout');
+        return 'Время хода истекло.';
       case 'disconnect_forfeit':
-        return this.i18n.t('match.reason_disconnect');
+        return 'Техническое поражение из-за разрыва связи.';
       case 'forfeit':
-        return this.i18n.t('match.reason_forfeit');
+        return 'Игрок сдался.';
       case 'draw':
-        return this.i18n.t('match.reason_draw');
+        return 'Игра завершилась вничью.';
       default:
-        return this.i18n.t('match.reason_default');
+        return 'Игра завершена.';
     }
   });
 
   readonly shortSeed = computed(() => shortHash(this.finished().rng_seed, 10, 8));
 
   readonly progressPercent = computed(() => {
-    const clamped = Math.max(0, Math.min(10, this.secondsLeft()));
-    return clamped * 10;
+    const clamped = Math.max(0, Math.min(15, this.secondsLeft()));
+    return Math.round((clamped / 15) * 100);
   });
 
-  readonly rematchLabel = computed(() => {
-    this.i18n.lang();
-    const sec = this.secondsLeft();
-    const base = this.i18n.t('match.rematch');
-    return sec > 0 ? `${base} (${sec}s)` : base;
+  readonly rematchButtonLabel = computed(() => {
+    if (this.submitting()) {
+      return 'Отправка...';
+    }
+    if (this.incomingOfferFrom()) {
+      return '🔄 Принять реванш';
+    }
+    if (this.rematchOffered()) {
+      return '🔄 Ожидание ответа...';
+    }
+    return '🔄 Реванш';
   });
 
-  formatTonValue(raw: string): string {
-    return formatTon(raw);
+  inviteFriend(): void {
+    this.telegram.haptic('light');
+    const game = this.gameTitleRu();
+    const stakeLabel = this.effectiveIsFree() ? '' : ` ${formatTon(this.stakeRaw())}`;
+    const queryText = `${game}${stakeLabel}`.trim();
+    const fallbackUrl = this.finished().share_bot_link?.trim() || this.session.botReferralLink();
+    const fallbackText = this.effectiveIsFree()
+      ? `Сыграем бесплатно в ${game} в Duel Club?`
+      : `Сыграем в ${game} на ${formatTon(this.stakeRaw())} TON в Duel Club?`;
+    this.telegram.inviteFriendInline(queryText, fallbackUrl, fallbackText);
   }
 
   async copySeed(): Promise<void> {
@@ -161,10 +192,10 @@ export class RematchSheetComponent {
     const ok = await copyTextToClipboard(seed);
     if (ok) {
       this.telegram.haptic('success');
-      this.toast.success('Fair Play seed nusxalandi');
+      this.toast.success(this.i18n.t('match.seed_copied'));
     } else {
       this.telegram.haptic('error');
-      this.toast.error('Nusxalab bo‘lmadi.');
+      this.toast.error(this.i18n.t('common.copy_failed'));
     }
   }
 }

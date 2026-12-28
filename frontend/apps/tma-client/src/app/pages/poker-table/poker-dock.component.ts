@@ -15,7 +15,11 @@ import { PreActionType, RaisePresetOption, SLIDER_STEPS } from './poker-table.ut
           <div class="dock-guest-info">
             <span class="dock-label">{{ 'poker.choose_seat' | t }}</span>
             <span class="dock-sub num">
-              {{ 'lobby.buy_in' | t }}: {{ formatTonValue(minBuyInRaw()) }} – {{ formatTonValue(maxBuyInRaw()) }} TON
+              @if (isFreeTable()) {
+                0 TON · {{ formatChipsValue(minBuyInRaw()) }} – {{ formatChipsValue(maxBuyInRaw()) }} фишек
+              } @else {
+                {{ 'lobby.buy_in' | t }}: {{ formatTonValue(minBuyInRaw()) }} – {{ formatTonValue(maxBuyInRaw()) }} TON
+              }
             </span>
           </div>
           <button
@@ -292,6 +296,7 @@ import { PreActionType, RaisePresetOption, SLIDER_STEPS } from './poker-table.ut
 export class PokerDockComponent {
   readonly sliderSteps = SLIDER_STEPS;
 
+  readonly isFreeTable = input<boolean>(false);
   readonly isHeroSeated = input<boolean>(false);
   readonly heroSittingOut = input<boolean>(false);
   readonly isHeroTurn = input<boolean>(false);
@@ -323,5 +328,9 @@ export class PokerDockComponent {
 
   formatTonValue(raw: string | undefined | null): string {
     return formatTon(raw);
+  }
+
+  formatChipsValue(raw: string | undefined | null): string {
+    return formatTon(raw, 0);
   }
 }

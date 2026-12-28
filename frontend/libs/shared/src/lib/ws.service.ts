@@ -8,6 +8,7 @@ import type {
   WsLobbyUpdatedMessage,
   WsPokerHandFinishedMessage,
   WsPokerStateMessage,
+  WsRematchOfferMessage,
   WsServerMessage,
   WsStateMessage,
 } from '../models';
@@ -37,6 +38,9 @@ export class WsService {
   readonly lastFinished = signal<WsFinishedMessage | null>(null);
   readonly lastPokerState = signal<WsPokerStateMessage | null>(null);
   readonly lastPokerHandFinished = signal<WsPokerHandFinishedMessage | null>(null);
+  readonly lastRematchOffer = signal<WsRematchOfferMessage | null>(null);
+  readonly lastRematchAccepted = signal<WsRematchOfferMessage | null>(null);
+  readonly lastRematchExpired = signal<WsRematchOfferMessage | null>(null);
   readonly lastError = signal<WsErrorMessage | null>(null);
 
   connect(token: string): void {
@@ -79,6 +83,12 @@ export class WsService {
     this.lastPokerState.set(null);
     this.lastPokerHandFinished.set(null);
     this.lastError.set(null);
+  }
+
+  clearRematchSignals(): void {
+    this.lastRematchOffer.set(null);
+    this.lastRematchAccepted.set(null);
+    this.lastRematchExpired.set(null);
   }
 
   joinMatch(matchId: number): boolean {
@@ -219,6 +229,12 @@ export class WsService {
       this.onlineCount.set(parsed.count);
     } else if (parsed.type === 'lobby_updated') {
       this.lastLobbyUpdated.set(parsed);
+    } else if (parsed.type === 'rematch_offer') {
+      this.lastRematchOffer.set(parsed);
+    } else if (parsed.type === 'rematch_accepted') {
+      this.lastRematchAccepted.set(parsed);
+    } else if (parsed.type === 'rematch_expired') {
+      this.lastRematchExpired.set(parsed);
     } else if (parsed.type === 'error') {
       this.lastError.set(parsed);
     }

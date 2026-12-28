@@ -226,3 +226,18 @@ func TestInlineQueryHandling(t *testing.T) {
 		t.Fatalf("expected stake in message text, got %q", captured.Results[0].InputMessageContent.MessageText)
 	}
 }
+
+func TestParseInlineQueryEnforcesMinStake(t *testing.T) {
+	game, stake := parseInlineQuery("chess 0.05")
+	if game != "chess" || stake != "" {
+		t.Fatalf("expected dust stake 0.05 rejected, got game=%q stake=%q", game, stake)
+	}
+	game, stake = parseInlineQuery("bura 0.1")
+	if game != "bura" || stake != "0.1" {
+		t.Fatalf("expected 0.1 accepted, got game=%q stake=%q", game, stake)
+	}
+	game, stake = parseInlineQuery("poker 2,5")
+	if game != "poker" || stake != "2.5" {
+		t.Fatalf("expected 2.5 accepted, got game=%q stake=%q", game, stake)
+	}
+}

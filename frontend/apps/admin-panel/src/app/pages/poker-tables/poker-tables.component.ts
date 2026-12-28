@@ -703,6 +703,10 @@ export class PokerTablesComponent implements OnInit {
     if (!isValidDecimalInput(this.form.min_buy_in, { positive: true })) {
       return 'Min Buy-in musbat son bo‘lishi kerak.';
     }
+    const minBuyInFloor = compareDecimals(this.form.min_buy_in, '0.1');
+    if (minBuyInFloor === null || minBuyInFloor < 0) {
+      return 'Minimal stavka 0.1 TON.';
+    }
     if (!isValidDecimalInput(this.form.max_buy_in, { positive: true })) {
       return 'Max Buy-in musbat son bo‘lishi kerak.';
     }

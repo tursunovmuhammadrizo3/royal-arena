@@ -127,6 +127,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    void this.session.refreshProfile();
     void this.loadStats();
   }
 

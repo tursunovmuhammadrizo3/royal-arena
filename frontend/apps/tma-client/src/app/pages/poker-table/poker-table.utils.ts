@@ -384,6 +384,9 @@ export function resolvePokerErrorUz(raw: string | undefined | null, fallback: st
   if (normalized.includes('buy-in amount is outside')) {
     return 'Kirish summasi stol chegarasidan tashqarida.';
   }
+  if (normalized.includes('minimal stavka 0.1')) {
+    return 'Minimal stavka 0.1 TON.';
+  }
   if (normalized.includes('rebuy amount')) {
     return 'Qo‘shimcha chip summasi noto‘g‘ri yoki limitdan oshib ketdi.';
   }
